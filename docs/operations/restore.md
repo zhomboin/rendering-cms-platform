@@ -42,9 +42,8 @@ docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.pr
 
 ```bash
 export APP_IMAGE_TAG="${APP_IMAGE_TAG:?请设置已核对的应用镜像标签}"
-
-  docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.prod.yml up -d --no-build --pull never backend
 sudo bash static-release.sh prepare "$APP_IMAGE_TAG"
+docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.prod.yml up -d --no-build --pull never backend
 sudo bash static-release.sh activate "$APP_IMAGE_TAG"
 sudo bash static-release.sh verify "$APP_IMAGE_TAG"
 ```

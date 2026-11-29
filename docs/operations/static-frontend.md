@@ -79,7 +79,7 @@ sudoedit "$SAVE/candidate.conf"
 sudo diff -u "$SAVE/site.conf" "$SAVE/candidate.conf" || test "$?" = 1
 ```
 
-在候选站点中保留实际域名、证书、真实 IP、上传上限、缓存、限流和博客配置。将 CMS 站点默认页面的代理替换为包含 `/etc/nginx/snippets/rendering-cms-static.conf`；保留或添加 `/api/v1/` 和精确的 `/.well-known/oauth-protected-resource/api/v1/mcp` 到后端回环地址的转发。API 必须继续覆写可信客户端 IP、Host 和 HTTPS 协议头。可对照 [CMS 路由模板](../../deploy/nginx/rendering.me.conf)逐项核查。独立站点只修改 CMS 自己的路由。审阅候选差异和回退路径后才安装。
+在候选站点中保留实际域名、证书、真实 IP、上传上限、缓存、限流和博客配置。将 CMS 站点默认页面的代理替换为包含 `/etc/nginx/snippets/rendering-cms-static.conf`；保留或添加 `/api/v1/` 和精确的 `/.well-known/oauth-protected-resource/api/v1/mcp` 到后端回环地址的转发。API 必须继续覆写可信客户端 IP、Host 和 HTTPS 协议头。可对照 [CMS 路由模板](../../deploy/nginx/rendering.me.conf)逐项核查。独立站点只修改 CMS 自己的路由。核对深层页面和 JS 都继承站点的搜索收录与安全响应头。审阅候选差异和回退路径后才安装。
 
 3. 准备好静态目录、配置和回退产物后交接端口。以下命令只停止指定的前端容器。Compose 的项目名和环境文件须与运行中的后端一致。
 
@@ -96,7 +96,7 @@ sudo systemctl reload nginx
 sudo bash deploy/static-release.sh verify "$TAG"
 ```
 
-4. 验收后台登录、深层路由刷新、图标、已发布文章 API、缓存和代理头。按 MCP 开关状态核对发现接口的状态和内容，确认缺失资源返回 404。记录实际前后端产物标识、备份和源站结果。然后登记基线并移除已停止的指定前端容器。保留旧镜像、原站点及数据库备份以便整套回退。定时器按此次批准的状态恢复。
+4. 若主机使用固定运维入口，按单独核准的差异把 CMS 应用日志的服务列表改为 `backend postgres`，CMS 应用重启改为 `backend`。保留入口身份、授权、锁和超时；回退时恢复其保全副本。验证日志入口及只读状态。验收后台登录、深层路由刷新、图标、已发布文章 API、缓存和代理头。按 MCP 开关状态核对发现接口的状态和内容，确认缺失资源返回 404。记录实际前后端产物标识、备份和源站结果。然后登记基线并移除已停止的指定前端容器。保留旧镜像、原站点及数据库备份以便整套回退。定时器按此次批准的状态恢复。
 
 ```bash
 sudo bash deploy/static-release.sh register "$TAG"

@@ -20,6 +20,9 @@ trap 'exit 143' TERM
 mkdir -p "$check_dir/ssl"
 openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj '/CN=cms.zhomboin.com' -addext 'subjectAltName=DNS:cms.zhomboin.com' \
   -keyout "$check_dir/ssl/privkey.pem" -out "$check_dir/ssl/fullchain.pem" >/dev/null 2>&1
+# 在测试虚拟主机加入生产独立站点使用的响应头，覆盖 Nginx 继承规则。
+sed '/include \/etc\/nginx\/snippets\/rendering-cms-static.conf;/i\  add_header X-Robots-Tag "noindex, nofollow" always;' \
+  "$repo_root/deploy/nginx/rendering.me.conf" > "$check_dir/site.conf"
 printf '%s\n' 'location / { return 204; }' > "$check_dir/rendering-locations.conf"
 mkdir -p "$check_dir/public/current/logo" "$check_dir/public/assets"
 printf 'test-page' > "$check_dir/public/current/index.html"
@@ -40,7 +43,7 @@ EOF
 docker run --rm -d --name "$container_name" -p 127.0.0.1::443 \
   -v "$check_dir/public:/srv/rendering-cms:ro" \
   -v "$check_dir/nginx.conf:/etc/nginx/nginx.conf:ro" \
-  -v "$repo_root/deploy/nginx/rendering.me.conf:/etc/nginx/conf.d/test.conf:ro" \
+  -v "$check_dir/site.conf:/etc/nginx/conf.d/test.conf:ro" \
   -v "$repo_root/deploy/nginx/rendering-cms-static.conf:/etc/nginx/snippets/rendering-cms-static.conf:ro" \
   -v "$repo_root/deploy/nginx/rendering-cms-proxy-headers.conf:/etc/nginx/snippets/rendering-cms-proxy-headers.conf:ro" \
   -v "$check_dir/rendering-locations.conf:/etc/nginx/snippets/rendering-locations.conf:ro" \
@@ -60,6 +63,10 @@ done
 [[ "$(get /login --fail)" == test-page ]]
 [[ "$(get /admin/articles --fail)" == test-page ]]
 [[ "$(get /assets/entry.js --fail)" == test-chunk ]]
+for path in /login /assets/entry.js; do
+  headers=$(get "$path" --head)
+  grep -qi '^X-Robots-Tag: noindex, nofollow' <<< "$headers"
+done
 [[ "$(get /logo/logo.png --fail)" == test-logo ]]
 [[ "$(get /assets/missing.js -o /dev/null -w '%{http_code}')" == 404 ]]
 for path in /api/v1/health /api/v1/articles /.well-known/oauth-protected-resource/api/v1/mcp; do
