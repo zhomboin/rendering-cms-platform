@@ -18,20 +18,51 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 mkdir -p "$check_dir/ssl"
-openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj '/CN=nginx-test.invalid' \
+openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj '/CN=cms.zhomboin.com' -addext 'subjectAltName=DNS:cms.zhomboin.com' \
   -keyout "$check_dir/ssl/privkey.pem" -out "$check_dir/ssl/fullchain.pem" >/dev/null 2>&1
 printf '%s\n' 'location / { return 204; }' > "$check_dir/rendering-locations.conf"
-printf '%s\n' 'events {}' 'http { include /etc/nginx/conf.d/test.conf; }' > "$check_dir/nginx.conf"
+mkdir -p "$check_dir/public/current/logo" "$check_dir/public/assets"
+printf 'test-page' > "$check_dir/public/current/index.html"
+printf 'test-chunk' > "$check_dir/public/assets/entry.js"
+printf 'test-logo' > "$check_dir/public/current/logo/logo.png"
+cat > "$check_dir/nginx.conf" <<'EOF'
+events {}
+http {
+  include /etc/nginx/mime.types;
+  include /etc/nginx/conf.d/test.conf;
+  server {
+    listen 127.0.0.1:3001;
+    location / { return 200 "backend $uri"; }
+  }
+}
+EOF
 
-docker run --rm --name "$container_name" --add-host backend:127.0.0.1 \
-  -v "$check_dir/nginx.conf:/etc/nginx/nginx.conf:ro" \
-  -v "$repo_root/deploy/nginx/frontend.conf:/etc/nginx/conf.d/test.conf:ro" \
-  "$nginx_image" nginx -t
-
-docker run --rm --name "$container_name" \
+docker run --rm -d --name "$container_name" -p 127.0.0.1::443 \
+  -v "$check_dir/public:/srv/rendering-cms:ro" \
   -v "$check_dir/nginx.conf:/etc/nginx/nginx.conf:ro" \
   -v "$repo_root/deploy/nginx/rendering.me.conf:/etc/nginx/conf.d/test.conf:ro" \
+  -v "$repo_root/deploy/nginx/rendering-cms-static.conf:/etc/nginx/snippets/rendering-cms-static.conf:ro" \
   -v "$repo_root/deploy/nginx/rendering-cms-proxy-headers.conf:/etc/nginx/snippets/rendering-cms-proxy-headers.conf:ro" \
   -v "$check_dir/rendering-locations.conf:/etc/nginx/snippets/rendering-locations.conf:ro" \
   -v "$check_dir/ssl:/etc/nginx/ssl/rendering.me:ro" \
-  "$nginx_image" nginx -t
+  "$nginx_image" nginx -g 'daemon off;' >/dev/null
+
+port=$(docker port "$container_name" 443/tcp)
+host=cms.zhomboin.com
+get() {
+  curl --noproxy '*' --silent --show-error --max-time 4 --cacert "$check_dir/ssl/fullchain.pem" \
+    --resolve "$host:${port##*:}:127.0.0.1" "https://$host:${port##*:}$1" "${@:2}"
+}
+for _ in {1..20}; do
+  if get /login --fail >/dev/null 2>&1; then break; fi
+  sleep 0.25
+done
+[[ "$(get /login --fail)" == test-page ]]
+[[ "$(get /admin/articles --fail)" == test-page ]]
+[[ "$(get /assets/entry.js --fail)" == test-chunk ]]
+[[ "$(get /logo/logo.png --fail)" == test-logo ]]
+[[ "$(get /assets/missing.js -o /dev/null -w '%{http_code}')" == 404 ]]
+for path in /api/v1/health /api/v1/articles /.well-known/oauth-protected-resource/api/v1/mcp; do
+  [[ "$(get "$path" --fail)" == "backend $path" ]]
+done
+docker exec "$container_name" nginx -t

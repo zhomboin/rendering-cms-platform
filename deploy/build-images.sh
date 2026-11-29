@@ -7,7 +7,7 @@ compose_build() (
 
   local proxy="${BUILD_PROXY_URL:-}"
   if [[ -z "$proxy" ]]; then
-    compose build
+    compose -f "$ARTIFACT_COMPOSE_FILE" build
     return
   fi
 
@@ -29,5 +29,20 @@ compose_build() (
   export no_proxy="$NO_PROXY"
   export CMS_BUILD_PROXY="$proxy" CMS_BUILD_NO_PROXY="$NO_PROXY"
   # 覆盖文件位于仓库外，回退到未包含该文件的提交时仍然可用。
-  compose -f "$BUILD_PROXY_COMPOSE_FILE" build
+  compose -f "$ARTIFACT_COMPOSE_FILE" -f "$BUILD_PROXY_COMPOSE_FILE" build
 )
+
+# 手动构建沿用定时发布的 Compose 文件与代理设置。
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  set -euo pipefail
+  config=${DEPLOY_ENV_FILE:-/etc/rendering-cms/deploy.env}
+  if [[ -r "$config" ]]; then source "$config"; fi
+  APP_DIR=$(realpath "${APP_DIR:-$(dirname "$0")/..}")
+  COMPOSE_FILE=${COMPOSE_FILE:-deploy/docker-compose.prod.yml}
+  [[ "$COMPOSE_FILE" = /* ]] || COMPOSE_FILE="$APP_DIR/$COMPOSE_FILE"
+  ARTIFACT_COMPOSE_FILE="$APP_DIR/deploy/docker-compose.artifacts.yml"
+  export APP_IMAGE_TAG="commit-$(git -c safe.directory="$APP_DIR" -C "$APP_DIR" rev-parse HEAD)"
+  log() { echo "$*" >&2; }
+  compose() { docker compose --env-file "${PRODUCTION_ENV_FILE:-/etc/rendering-cms/production.env}" -f "$COMPOSE_FILE" "$@"; }
+  compose_build
+fi

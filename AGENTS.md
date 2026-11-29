@@ -58,7 +58,7 @@
 ## 架构约束
 
 - 后端使用 Go 1.26.11，采用 `Chi + pgx + sqlc + golang-migrate`。
-- 前端使用 React + TypeScript + Vite。
+- 前端使用 React + TypeScript + Vite。生产管理页面由系统 Nginx 从版本目录提供，API 直接转发至回环地址上的后端。前端构建产物、后端镜像、发布与回滚必须按同一提交核验，见 [前端交付](docs/operations/static-frontend.md)。
 - 后台最外层使用透明布局容器，保留页面间距，不添加外框、圆角或阴影。
 - 后台使用浅色拟物主题，组件规范见 [前端设计](docs/guides/frontend-design.md) 和 [项目 skill](.agents/skills/soft-skeuo-dashboard/SKILL.md)。后台展示遵循前端设计规范：标题、字段与提示保持简洁，不拼接重复业务名称或堆叠技术说明；上传展示逐文件真实进度与处理结果，照片缩略图及相册封面支持放大预览。后台工作区必须适配手机、平板、桌面和 4K，宽表只在自身容器滚动。
 - 数据库使用 PostgreSQL，业务数据以 SQL migration 管理。

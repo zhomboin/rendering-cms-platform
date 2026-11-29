@@ -10,9 +10,9 @@
 #   4. docker compose build；
 #   5. 备份 PostgreSQL 到 /var/lib/rendering-cms/backups/；
 #   6. 执行 migration（--profile migrate）；
-#   7. docker compose up -d backend frontend；
+#   7. 启动后端、原子切换前端目录并核对源站；
 #   8. 健康检查 HEALTH_URL；
-#   9. 失败时按阶段自动回滚代码并重建旧版本镜像。
+#   9. 失败时按阶段恢复成功提交及对应的后端和静态目录。
 #
 # 退出码：0 = 部署成功或无需部署；1 = 部署失败（含自动回滚后的失败）。
 #
@@ -114,6 +114,8 @@ compose() {
 
 # shellcheck source=deploy/build-images.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/build-images.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/static-release.sh"
+ARTIFACT_COMPOSE_FILE="$APP_DIR/deploy/docker-compose.artifacts.yml"
 
 # 可选 webhook 通知；未配置时为空操作，不影响退出码。
 notify() {
@@ -185,7 +187,7 @@ prune_backups() {
 wait_health() {
   local i
   for ((i = 1; i <= HEALTH_RETRIES; i++)); do
-    if curl -fsS -m 5 "$HEALTH_URL" >/dev/null 2>&1; then
+    if curl --noproxy '*' -fsS -m 5 "$HEALTH_URL" >/dev/null 2>&1; then
       log "健康检查通过：$HEALTH_URL"
       return 0
     fi
@@ -196,27 +198,26 @@ wait_health() {
   return 1
 }
 
-write_state() {
-  local new_commit="$1" prev_recorded
-  prev_recorded="$(grep -m1 '^LAST_SUCCESS_COMMIT=' "$STATE_FILE" 2>/dev/null | cut -d= -f2- || true)"
-  cat >"$STATE_FILE" <<EOF
-LAST_SUCCESS_COMMIT=$new_commit
-LAST_SUCCESS_AT=$(date -Is)
-PREVIOUS_SUCCESS_COMMIT=${prev_recorded:-$PREV_COMMIT}
-LAST_IMAGE_TAG=$DEPLOY_IMAGE_TAG
-EOF
+# 同提交重建失败时恢复构建前记录的镜像标签。
+# 只回退应用代码，绝不自动回滚数据库（见 docs/operations/auto-deploy.md）。
+restore_previous_tags() {
+  if [[ -n "$PREVIOUS_FRONTEND_IMAGE" ]]; then
+    docker image tag "$PREVIOUS_FRONTEND_IMAGE" "rendering-cms-platform-frontend:$DEPLOY_IMAGE_TAG" || return 1
+    docker image tag "$PREVIOUS_BACKEND_IMAGE" "rendering-cms-platform-backend:$DEPLOY_IMAGE_TAG" || return 1
+  fi
 }
 
-# 代码级回滚：reset 到上一提交，重建旧镜像并恢复容器。
-# 只回退应用代码，绝不自动回滚数据库（见 docs/operations/auto-deploy.md）。
 rollback_code() {
   log "开始代码回滚：git reset --hard $PREV_COMMIT"
   git_cmd reset --hard "$PREV_COMMIT" || return 1
   DEPLOY_IMAGE_TAG="commit-$PREV_COMMIT"
-  log "回滚后重新构建旧版本镜像"
-  compose_build || return 1
-  compose up -d backend frontend || return 1
-  wait_health || {
+  restore_previous_tags || return 1
+  if [[ "$RUNTIME_CHANGED" != true ]]; then
+    log "代码回滚完成，已保留正在运行的后端和前端目录。"
+    return 0
+  fi
+  prepare_saved_release || return 1
+  start_release || {
     log "回滚后健康检查仍未通过，请立即人工介入"
     return 1
   }
@@ -245,6 +246,7 @@ deploy_failed_migrate() {
   log "部署失败：migration 执行失败，数据库可能处于 dirty 状态。"
   log "已按安全策略仅回退代码、不重启容器；请按 docs/operations/restore.md 排查数据库。"
   git_cmd reset --hard "$PREV_COMMIT" || log "警告：代码回退失败，请手动 git reset --hard $PREV_COMMIT"
+  restore_previous_tags || log "警告：回退镜像标签恢复失败"
   notify "Rendering CMS 自动部署失败（migration，目标 $NEW_COMMIT）：数据库可能 dirty，需人工处理"
   log "==== 部署失败 ===="
   exit 1
@@ -280,7 +282,8 @@ fi
 LOCAL_COMMIT="$(git_cmd rev-parse HEAD)"
 REMOTE_COMMIT="$(git_cmd rev-parse "$GIT_REMOTE/$GIT_BRANCH")"
 
-if [ "$LOCAL_COMMIT" = "$REMOTE_COMMIT" ] && [ "$FORCE_DEPLOY" = "false" ]; then
+LAST_SUCCESS=$(sed -n 's/^LAST_SUCCESS_COMMIT=//p' "$STATE_FILE" 2>/dev/null || true)
+if [[ "$LOCAL_COMMIT" == "$REMOTE_COMMIT" && "${LAST_SUCCESS:-$LOCAL_COMMIT}" == "$LOCAL_COMMIT" ]] && [ "$FORCE_DEPLOY" = "false" ]; then
   log "远端无新提交（HEAD=$LOCAL_COMMIT），本次不部署。"
   exit 0
 fi
@@ -298,9 +301,25 @@ if ! postgres_running; then
   exit 1
 fi
 
-PREV_COMMIT="$LOCAL_COMMIT"
+PREV_COMMIT="${LAST_SUCCESS:-$LOCAL_COMMIT}"
+RUNTIME_CHANGED=false
+if ! git_cmd cat-file -e "$PREV_COMMIT:deploy/docker-compose.artifacts.yml"; then
+  die_preflight "首次切换须按系统 Nginx 切换手册执行，以保留原服务的回退入口。"
+fi
 NEW_COMMIT="$REMOTE_COMMIT"
 DEPLOY_IMAGE_TAG="commit-$NEW_COMMIT"
+
+# 同提交强制重建也可能更换构建配置。记录运行中确切的镜像以便失败时恢复。
+PREVIOUS_FRONTEND_IMAGE=""
+PREVIOUS_BACKEND_IMAGE=""
+if [[ "$PREV_COMMIT" == "$NEW_COMMIT" ]]; then
+  running_release=$(readlink -e "$STATIC_ROOT/current") || die_preflight "当前静态目录不可读"
+  release_name=${running_release##*/}
+  [[ "$release_name" =~ ^commit-$PREV_COMMIT-([0-9a-f]{64})$ ]] || die_preflight "当前静态目录与成功记录不符"
+  PREVIOUS_FRONTEND_IMAGE="sha256:${BASH_REMATCH[1]}"
+  PREVIOUS_BACKEND_IMAGE=$(docker inspect --format '{{.Image}}' rendering-cms-backend) || die_preflight "运行中的后端镜像不可读"
+  docker image inspect "$PREVIOUS_FRONTEND_IMAGE" "$PREVIOUS_BACKEND_IMAGE" >/dev/null || die_preflight "本次重建缺少回退镜像"
+fi
 
 log "检测到新提交：$PREV_COMMIT -> $NEW_COMMIT"
 log "待发布提交："
@@ -315,16 +334,17 @@ fi
 
 compose_build || deploy_failed "镜像构建失败"
 
+prepare_frontend || deploy_failed "前端静态文件准备失败"
+
 backup_postgres || deploy_failed "数据库备份失败"
 
 compose --profile migrate run --rm migrate || deploy_failed_migrate
 
-compose up -d backend frontend || deploy_failed "应用容器启动失败"
-
-wait_health || deploy_failed "健康检查失败"
+RUNTIME_CHANGED=true
+start_release || deploy_failed "应用启动、静态目录切换或源站检查失败"
 
 # 6. 记录状态、清理
-write_state "$NEW_COMMIT"
+record_release "$NEW_COMMIT" "$PREV_COMMIT" || deploy_failed "部署状态写入失败"
 prune_backups
 if [ "$PRUNE_IMAGES" = "true" ]; then
   docker image prune -f >/dev/null 2>&1 || true

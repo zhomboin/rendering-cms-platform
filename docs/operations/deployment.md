@@ -6,7 +6,7 @@
 
 生产 Docker 版本包含以下服务：
 
-- `frontend`：Nginx 容器，托管 Vite 构建产物，并把 `/api/v1/` 反向代理到后端。
+- 系统 Nginx 从当前版本目录提供 Vite 页面，并将 API 与 MCP 发现请求直接交给 Go 后端。前端产物镜像只参加构建与文件导出。
 - `backend`：Go 后端容器，监听容器内 `0.0.0.0:8080`。
 - `postgres`：PostgreSQL 16 容器，数据保存在 Docker volume `rendering_cms_postgres_data`。
 - `migrate`：一次性 migration 容器，仅在发布时手动执行。
@@ -18,10 +18,8 @@
 用户浏览器
   -> https://cms.zhomboin.com
   -> 宿主机 Nginx
-  -> 127.0.0.1:3001
-  -> frontend 容器
-  -> backend 容器
-  -> postgres 容器
+     ├─ 页面和图片 → /srv/rendering-cms/current，带哈希的分块 → /srv/rendering-cms/assets
+     └─ API 与 MCP 发现 → 127.0.0.1:3001 → Go 后端 → PostgreSQL
 
 用户浏览器
   -> Cloudflare R2 预签名 URL
@@ -38,12 +36,12 @@
 - `deploy/setup.sh`：自动部署一次性安装脚本（目录、systemd 单元、配置迁移）。
 - `deploy/rollback.sh`：手动回滚脚本（代码回滚 + 可选数据库恢复）。
 - systemd 单元 `cms-rendering-deploy.service` / `.timer`：不在仓库内，由 `deploy/setup.sh` 在服务器上生成到 `/etc/systemd/system/`。
-- `deploy/nginx/frontend.conf`：前端 Nginx 容器配置。
+- `deploy/nginx/rendering-cms-static.conf`：系统 Nginx 的静态目录和页面路由。
 - `deploy/nginx/rendering.me.conf`：服务器宿主机 Nginx 完整反向代理配置模板。
 - `deploy/nginx/rendering-cms-proxy-headers.conf`：CMS 各 location 共用的可信代理头、超时和缓冲配置。
 - `deploy/nginx/cloudflare-realip.conf`：Cloudflare 橙云代理下的真实 IP 还原配置（宿主机 Nginx http 级 include）。
 - `backend/Dockerfile`：后端生产镜像。
-- `frontend/Dockerfile`：前端生产镜像。
+- `frontend/Dockerfile` 与 `deploy/docker-compose.artifacts.yml`：仅构建包含 `/dist` 的静态产物镜像。
 - `docs/operations/auto-deploy.md`：systemd timer 自动部署与回滚 SOP。
 - `docs/operations/maintenance.md`：运维速查卡（定期检查清单、目录地图、异常第一反应）。
 - `docs/operations/runbook.md`：固定运维 SOP。
@@ -93,7 +91,7 @@ sudoedit /etc/rendering-cms/production.env
 基础部署配置：
 
 ```env
-PUBLIC_HTTP_BIND=127.0.0.1:3001
+CMS_BACKEND_PORT=3001
 ```
 
 数据库配置：
@@ -222,8 +220,9 @@ R2 bucket CORS JSON 示例：
 ```bash
 cd /opt/rendering-cms-platform
 export APP_IMAGE_TAG="commit-$(git rev-parse HEAD)"
+sudo bash deploy/build-images.sh
+sudo bash deploy/static-release.sh prepare "$APP_IMAGE_TAG"
 cd deploy
-docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.prod.yml build
 ```
 
 启动 PostgreSQL：
@@ -242,7 +241,8 @@ docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.pr
 启动应用：
 
 ```bash
-docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.prod.yml up -d backend frontend
+docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.prod.yml up -d --no-build --pull never backend
+sudo bash static-release.sh activate "$APP_IMAGE_TAG"
 ```
 
 检查容器状态：
@@ -267,7 +267,7 @@ curl -fsS http://127.0.0.1:3001/api/v1/health
 
 ## 启用自动部署
 
-首次部署验证通过后，启用 systemd timer 自动部署（每小时整点检查远端提交并自动发布）：
+完成下文 HTTPS 配置、按[前端交付](static-frontend.md)执行源站验证并登记基线后，启用 systemd timer 自动部署（每小时整点检查远端提交并自动发布）：
 
 ```bash
 cd /opt/rendering-cms-platform
@@ -281,17 +281,18 @@ sudo bash deploy/setup.sh
 宿主机 Nginx 负责 HTTPS 和反向代理。
 
 - 现有 Rendering 博客域名转发到 `127.0.0.1:3000`。
-- CMS 前端/API 域名转发到 `127.0.0.1:3001`。
+- CMS 页面从版本目录读取，API 和 MCP 发现路径转发到 `127.0.0.1:3001`。
 
 `deploy/nginx/rendering.me.conf` 提供完整反向代理模板，CMS 入口为 `https://cms.zhomboin.com`。安装时核对各站点的证书和转发地址，确保证书覆盖对应域名。
 
-部署到服务器：
+新建合并站点时执行以下命令。已安装独立 CMS 站点按[受控切换](static-frontend.md)只更新该站点。
 
 ```bash
 cd /opt/rendering-cms-platform
 sudo install -d -m 0755 /etc/nginx/snippets
 sudo cp deploy/nginx/rendering.me.conf /etc/nginx/conf.d/rendering.me.conf
 sudoedit /etc/nginx/conf.d/rendering.me.conf
+sudo install -m 0644 deploy/nginx/rendering-cms-static.conf /etc/nginx/snippets/rendering-cms-static.conf
 sudo cp deploy/nginx/rendering-cms-proxy-headers.conf /etc/nginx/snippets/rendering-cms-proxy-headers.conf
 sudo install -d -m 0755 /var/cache/nginx/rendering-cms
 sudo chown www-data:www-data /var/cache/nginx/rendering-cms
@@ -316,7 +317,7 @@ sudo nginx -t
 sudo systemctl reload nginx
 ```
 
-- 配置以 `deploy/nginx/cloudflare-realip.conf` 为准，在 http 级生效，博客与 CMS 站点同时受益；`$remote_addr` 被还原后，现有 `X-Real-IP` 传递链路（宿主机 Nginx → 前端容器 Nginx → 后端）无需任何改动。
+- 配置以 `deploy/nginx/cloudflare-realip.conf` 为准，在 http 级生效，博客与 CMS 站点同时受益；`$remote_addr` 被还原后，系统 Nginx 将还原后的地址直接写入转发给后端的可信请求头。
 - 仅信任来自 Cloudflare IP 段的 `CF-Connecting-IP` 头：直连源站伪造该头不会生效。可选加固是用防火墙把 80/443 入站限制到 Cloudflare IP 段，彻底杜绝直连。
 - 源站证书使用 Cloudflare Origin CA（Full strict 模式标准做法），仅 Cloudflare 信任，浏览器直连会报证书错误，属预期行为。
 - Cloudflare 调整 IP 段后需更新仓库内 `deploy/nginx/cloudflare-realip.conf`（来源 `https://www.cloudflare.com/ips-v4` 与 `/ips-v6`），随下次部署复制到服务器。
@@ -356,36 +357,11 @@ sudo cat /var/lib/rendering-cms/deploy-state.env
 curl -fsS http://127.0.0.1:3001/api/v1/health
 ```
 
-需手动运行 Compose 的发布按 [生产访问规范](production-access.md)确认目标提交、影响、回退和窗口。先暂停定时器并确认当前没有部署或回滚在运行，核对工作区干净。将 `APPROVED_COMMIT` 设为获准的完整提交号，拉取并快进到该提交后，用相同的镜像标签构建和启动。
-
-```bash
-sudo systemctl stop cms-rendering-deploy.timer
-systemctl is-active cms-rendering-deploy.service
-cd /opt/rendering-cms-platform
-git status --short --branch
-git fetch origin main
-git merge --ff-only "$APPROVED_COMMIT"
-git rev-parse HEAD
-export APP_IMAGE_TAG="commit-$APPROVED_COMMIT"
-cd deploy
-test "$(git rev-parse HEAD)" = "$APPROVED_COMMIT" && \
-  docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.prod.yml build
-```
-
-实际 `HEAD` 必须与 `APPROVED_COMMIT` 一致，确认后开始构建。需要构建代理时使用已配置的 [构建入口](deploy-readiness.md#可选构建代理)。构建成功后按 [手动备份](backup.md#手动备份)校验当前数据库备份，成功后再执行 migration 与应用启动。任何步骤失败即停止后续步骤，按下文回滚原则处理。
-
-```bash
-docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.prod.yml --profile migrate run --rm migrate
-docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.prod.yml up -d backend frontend
-docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.prod.yml ps
-curl -fsS http://127.0.0.1:3001/api/v1/health
-```
-
-检查实际运行镜像、提交、备份校验和及验收结果。手动 Compose 不写入自动部署状态文件，核对时使用本次发布记录。完成验收后按已批准状态恢复并核对定时器。
+受控发布核对目标提交和定时器状态后，使用同一套发布脚本。首次启用系统 Nginx、需指定确切提交或回退到容器入口时，按[前端交付与切换](static-frontend.md)执行。日常手动回滚见[自动部署](auto-deploy.md#手动回滚)。
 
 ## 发布后验收
 
-- 登录页引用的站点图标与后台品牌图片均返回 `200`，且响应类型为 `image/png`。前端镜像在构建时为公开静态产物设置 Nginx 所需的读取权限。
+- 登录页引用的站点图标与后台品牌图片均返回 `200`，且响应类型为 `image/png`。发布脚本为静态文件和目录设置 Nginx 所需的读取权限。
 - 后台管理员可以登录。
 - 配置 SMTP 后，从新 IP（或换网络）登录后台会收到邮箱验证码邮件，输入 6 位验证码后可以完成登录；同 IP 再次登录不再要求验证码。
 - `LOGIN_MFA_DEV_LOG` 未开启，后端日志不出现验证码明文。
@@ -415,10 +391,10 @@ curl -fsS http://127.0.0.1:3001/api/v1/health
 ## 图片上传大小
 
 - 相册照片、文章插图和资源图片均最大 50MB，按 50 × 1024 × 1024 字节校验；其它允许文件类型最大 20MB。
-- 相册照片为表单代理上传，CMS 宿主机 Nginx、前端容器入口和后端照片请求体均须允许 51MiB，包含文件及表单附加信息。
+- 相册照片为表单代理上传，CMS 系统 Nginx 和后端照片请求体均须允许 51MiB，包含文件及表单附加信息。
 - 后端普通接口默认请求体上限保持 25MiB，显式配置的限制仍有效；博客站点的请求限制和缓存区配置按原用途维护。
 - 预签名直传按文件类型上限申请，并绑定实际字节数；文章和资源图片本体直接进入对象存储。
-- 宿主机 Nginx 配置须按本部署文档的配置同步流程更新并检查，通过后方可验证生产 50MB 相册上传。代码合入或前端容器更新不作为宿主机配置已生效的证据。
+- 宿主机 Nginx 配置须按本部署文档的配置同步流程更新并检查，通过后方可验证生产 50MB 相册上传。代码合入或静态目录切换不作为宿主机配置已生效的证据。
 - 生产验收使用真实图片核对恰好上限、超限拒绝、进度、元数据处理、R2 访问及临时文件回收，已完成结果见 [主进度](../progress.md)，剩余验收从 [当前任务](../plans/current-tasks.md) 跟进。
 
 代理配置由 [检查脚本](../../scripts/env/check-nginx-config.sh) 在 [GitHub CI](../../.github/workflows/verify.yml) 的独立任务中执行真实 Nginx 语法检查。脚本使用临时容器、测试证书和博客路由占位，结束后回收容器与临时材料；该检查不替代生产组合配置及真实大图验收。

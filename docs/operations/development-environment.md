@@ -26,7 +26,7 @@ bash scripts/env/check-env.sh
 | Go | Go 1.26.11，与 backend/go.mod 一致 | 用于本机后端开发和 CLI 工具安装；也可以使用 Docker Go 容器执行测试。 |
 | Node.js | 推荐 24，与 CI 一致；镜像构建和开发容器使用 22 | 用于本机前端开发；也可以使用 Docker Node 容器执行构建。 |
 | npm | npm 10+ | 与 Node.js 配套使用。 |
-| Docker | Docker Engine 或 Docker Desktop WSL integration | 用于依赖服务、后端容器、前端容器和生产镜像验证。 |
+| Docker | Docker Engine 或 Docker Desktop WSL integration | 用于依赖服务、后端、可选 Vite 开发容器和生产构建验证。生产静态发布见[前端交付](static-frontend.md)。 |
 | Docker Compose | Docker Compose v2 | 使用 `docker compose`，不使用旧版 `docker-compose`。 |
 | PostgreSQL client `psql` | PostgreSQL client 16+ | 用于本机连接和 SQL 验证。 |
 | `sqlc` | sqlc v1.31.1，与 CI 一致 | 用于生成 Go 数据访问代码。 |

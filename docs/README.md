@@ -19,8 +19,8 @@
 ## 开发与运维
 
 - [本地开发](operations/development-environment.md)。
-- [代理配置检查](../scripts/env/check-nginx-config.sh)：在 CI 临时容器中校验 CMS 两层 Nginx 配置。
-- [生产部署](operations/deployment.md)、[自动部署](operations/auto-deploy.md)、[运维速查](operations/maintenance.md)、[固定运维流程](operations/runbook.md)。
+- [代理配置检查](../scripts/env/check-nginx-config.sh)：验证系统 Nginx 的静态页面、资源及 API 路由。
+- [生产部署](operations/deployment.md)、[前端交付与切换](operations/static-frontend.md)、[自动部署](operations/auto-deploy.md)、[运维速查](operations/maintenance.md)、[固定运维流程](operations/runbook.md)。
 - [生产访问与安全](operations/production-access.md)：操作授权与配置隔离；本机专用配置仅保存在主工作区本地，不随仓库分发。
 - [备份](operations/backup.md)、[恢复](operations/restore.md)、[日志与监控](operations/observability.md)。
 - [部署收尾与启用条件](operations/deploy-readiness.md)：代理、备份、发布、回退与定时器验收。

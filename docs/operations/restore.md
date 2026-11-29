@@ -38,11 +38,15 @@ docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.pr
 )
 ```
 
-任一 SQL 出错会回滚本次导入。命令非零退出时保持后端停机，保留错误日志并排查。导入成功后核对目标库内容，确认生产 `DATABASE_URL` 指向已批准的库。将核对过的应用镜像标签设置为 `APP_IMAGE_TAG`，再恢复应用。
+任一 SQL 出错会回滚本次导入。命令非零退出时保持后端停机，保留错误日志并排查。导入成功后核对目标库内容，确认生产 `DATABASE_URL` 指向已批准的库。将核对过的应用镜像标签设置为 `APP_IMAGE_TAG`，再恢复应用。在静态目录切换之前确认当前站点已采用[系统 Nginx 交付](static-frontend.md)。
 
 ```bash
-APP_IMAGE_TAG="${APP_IMAGE_TAG:?请设置已核对的应用镜像标签}" \
-  docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.prod.yml up -d --no-build --pull never backend frontend
+export APP_IMAGE_TAG="${APP_IMAGE_TAG:?请设置已核对的应用镜像标签}"
+
+  docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.prod.yml up -d --no-build --pull never backend
+sudo bash static-release.sh prepare "$APP_IMAGE_TAG"
+sudo bash static-release.sh activate "$APP_IMAGE_TAG"
+sudo bash static-release.sh verify "$APP_IMAGE_TAG"
 ```
 
 需要覆盖原库并同步回退代码时，使用 [回滚脚本](auto-deploy.md#手动回滚)中经批准的 `--commit` 与具体 `--backup` 文件。脚本会停止后端并删除、重建目标数据库。SQL 导入失败时脚本退出并保持后端停机。

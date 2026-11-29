@@ -34,7 +34,8 @@ class RollbackSafetyTest(unittest.TestCase):
             scripts = {
                 "git": """#!/usr/bin/env python3
 import sys
-print("b" * 40 if "HEAD" not in sys.argv else "a" * 40)
+if "status" not in sys.argv:
+    print("b" * 40 if "HEAD" not in sys.argv else "a" * 40)
 """,
                 "docker": """#!/usr/bin/env python3
 import json
@@ -44,6 +45,8 @@ import sys
 args = sys.argv[1:]
 with (Path(os.environ["TEST_BASE"]) / "calls").open("a") as log:
     log.write(json.dumps(args) + "\\n")
+from static_release_fixture import docker_artifact
+docker_artifact(args)
 if "exec" in args and "psql" in args[-1] and " -c " not in args[-1]:
     sql = sys.stdin.buffer.read()
     if b"invalid_sql" in sql and "ON_ERROR_STOP=1" in args[-1]:
@@ -51,7 +54,7 @@ if "exec" in args and "psql" in args[-1] and " -c " not in args[-1]:
 sys.exit(0)
 """,
                 "systemctl": "#!/bin/sh\nexit 1\n",
-                "curl": "#!/bin/sh\nexit 0\n",
+                "curl": "#!/usr/bin/env python3\nimport sys\nfrom static_release_fixture import origin_get\norigin_get(sys.argv[-1])\n",
             }
             for name, content in scripts.items():
                 path = tools / name
@@ -63,6 +66,9 @@ sys.exit(0)
                     "PATH": str(tools) + os.pathsep + env["PATH"],
                     "DEPLOY_ENV_FILE": str(base / "absent.env"),
                     "APP_DIR": str(repo),
+                    "STATIC_ROOT": str(base / "public"),
+                    "PYTHONPATH": str(ROOT / "scripts/env"),
+                    "PYTHONDONTWRITEBYTECODE": "1",
                     "LOG_DIR": str(base / "logs"),
                     "STATE_DIR": str(base / "state"),
                     "BACKUP_DIR": str(base / "backups"),
@@ -100,13 +106,13 @@ sys.exit(0)
             commands = [args[5:] for args in calls]
             if fail:
                 self.assertNotEqual(process.returncode, 0, output.decode())
-                self.assertNotIn(["up", "-d", "backend", "frontend"], commands)
+                self.assertNotIn(["up", "-d", "--no-build", "--pull", "never", "backend"], commands)
                 self.assertNotIn(["build"], commands)
                 self.assertEqual(state.read_text(), initial)
                 self.assertNotIn("数据库恢复完成", output.decode())
             else:
                 self.assertEqual(process.returncode, 0, output.decode())
-                self.assertIn(["up", "-d", "backend", "frontend"], commands)
+                self.assertIn(["up", "-d", "--no-build", "--pull", "never", "backend"], commands)
                 self.assertIn("LAST_SUCCESS_COMMIT=" + "b" * 40, state.read_text())
                 restores = [
                     args[-1] for args in calls if "psql" in args[-1] and " -c " not in args[-1]
