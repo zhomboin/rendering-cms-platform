@@ -1,0 +1,9 @@
+# 仅在构建时加载。产物镜像只包含 Vite 静态文件。
+services:
+  frontend:
+    build:
+      context: ..
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_API_BASE: ${VITE_API_BASE:-/api/v1}
+    image: rendering-cms-platform-frontend:${APP_IMAGE_TAG:-latest}

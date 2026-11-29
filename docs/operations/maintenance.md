@@ -64,7 +64,7 @@ journalctl -u cms-rendering-deploy.service --since "7 days ago" | grep -c "==== 
 | `/etc/rendering-cms/deploy.env` | 部署脚本配置（分支、健康检查、备份保留数、webhook） | 全部可选；修改后下次触发自动生效 |
 | `/var/log/rendering-cms/deploy.log`、`rollback.log` | 部署与回滚运行日志（追加写入，journald 同步留存） | logrotate 每周轮转、压缩，保留 8 份 |
 | `/var/lib/rendering-cms/backups/` | PostgreSQL 备份 | 自动备份为 `.sql.gz`，与手动放入的 `.sql` 一起按时间保留最近 14 份；R2 清单和整桶目录不参与自动清理 |
-| Docker 容器日志（`/var/lib/docker/containers/`） | backend/frontend/postgres 的 stdout/stderr | 生产 Compose 已限制每容器 `10m × 3` 份，循环覆盖 |
+| Docker 容器日志（`/var/lib/docker/containers/`） | backend/postgres 的 stdout/stderr | 生产 Compose 已限制每容器 `10m × 3` 份，循环覆盖 |
 | `/var/lib/rendering-cms/deploy-state.env` | 最近两次成功部署的提交号 | `rollback.sh` 的默认回滚目标 |
 | `/var/lock/rendering-cms/deploy.lock` | 部署互斥锁 | 在 tmpfs 上，重启自动消失，无需清理 |
 | `journalctl -u cms-rendering-deploy` | systemd 侧运行记录 | 内容与 `deploy.log` 一致，适合 `--since` 查历史 |

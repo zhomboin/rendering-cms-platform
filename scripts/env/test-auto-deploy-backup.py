@@ -46,6 +46,9 @@ class AutoDeployBackupTest(unittest.TestCase):
                 {
                     "DEPLOY_ENV_FILE": str(base / "absent.env"),
                     "APP_DIR": str(repo),
+                    "STATIC_ROOT": str(base / "public"),
+                    "PYTHONPATH": str(ROOT / "scripts/env"),
+                    "PYTHONDONTWRITEBYTECODE": "1",
                     "GIT_REMOTE": "origin",
                     "GIT_BRANCH": "main",
                     "LOG_DIR": str(base / "logs"),
@@ -88,6 +91,9 @@ class AutoDeployBackupTest(unittest.TestCase):
 
             # 使用正常 Git 命令创建两个合法提交，不手写 .git 内容。
             git("init", "-q", "-b", "main")
+            (repo / "deploy").mkdir()
+            (repo / "deploy/docker-compose.artifacts.yml").touch()
+            git("add", "deploy")
             for message in ("运行中的提交", "待发布提交"):
                 git(
                     "-c",
@@ -139,6 +145,8 @@ with (Path(os.environ["TEST_BASE"]) / "client-env").open("a") as calls:
     calls.write(json.dumps({"args": args, "head": head,
         "proxy": os.environ.get("HTTP_PROXY"),
         "tag": os.environ.get("APP_IMAGE_TAG")}) + "\\n")
+from static_release_fixture import docker_artifact
+docker_artifact(args)
 if args == ["compose", "version"]:
     sys.exit(0)
 if args[:1] == ["inspect"]:
@@ -150,7 +158,7 @@ if args[:1] == ["inspect"]:
 if args[:2] != ["compose", "--env-file"]:
     sys.exit(97)
 operation = args[5:]
-if operation[:1] == ["-f"]:
+while operation[:1] == ["-f"]:
     operation = operation[2:]
 if operation == ["ps", "-q", "postgres"]:
     if os.environ["TEST_MODE"] != "missing-container":
@@ -164,7 +172,7 @@ elif operation[:1] == ["exec"]:
     if mode == "partial-export-failed":
         sys.exit(37)
 elif operation not in (["build"], ["--profile", "migrate", "run", "--rm", "migrate"],
-                        ["up", "-d", "backend", "frontend"], ["ps"]):
+                        ["up", "-d", "--no-build", "--pull", "never", "backend"], ["ps"]):
     sys.exit(97)
 """,
                 "gzip": """#!/usr/bin/env python3
@@ -186,11 +194,11 @@ os.execv(os.environ["TEST_REAL_GZIP"], ["gzip", *sys.argv[1:]])
                 "chmod": """#!/usr/bin/env python3
 import os
 import sys
-if os.environ["TEST_MODE"] == "chmod-failed":
+if os.environ["TEST_MODE"] == "chmod-failed" and sys.argv[1:2] == ["600"]:
     sys.exit(39)
 os.execv(os.environ["TEST_REAL_CHMOD"], ["chmod", *sys.argv[1:]])
 """,
-                "curl": "#!/bin/sh\nexit 0\n",
+                "curl": "#!/usr/bin/env python3\nimport sys\nfrom static_release_fixture import origin_get\norigin_get(sys.argv[-1])\n",
             }
             for name, content in scripts.items():
                 path = tools / name
@@ -232,7 +240,7 @@ os.execv(os.environ["TEST_REAL_CHMOD"], ["chmod", *sys.argv[1:]])
                 for line in (base / "docker-calls").read_text(encoding="utf-8").splitlines()
             ]
             operations = [
-                (args[7:] if args[5:6] == ["-f"] else args[5:], commit)
+                (args[args.index("build"):] if "build" in args else args[5:], commit)
                 for args, commit in calls
                 if args[:2] == ["compose", "--env-file"]
             ]
@@ -262,6 +270,15 @@ os.execv(os.environ["TEST_REAL_CHMOD"], ["chmod", *sys.argv[1:]])
                 return
             self.assertEqual(len(backups), 1, stdout)
             self.assertEqual(backups[0].stat().st_mode & 0o777, 0o600)
+            if mode == "origin-failed":
+                self.assertNotEqual(result, 0, stdout)
+                self.assertEqual(starts, [target, previous], stdout)
+                self.assertEqual(state.read_text(), initial_state)
+                current = (base / "public/current").resolve()
+                self.assertIn(previous, current.name)
+                for commit in (target, previous):
+                    self.assertTrue((base / f"public/assets/commit-{commit}.js").is_file())
+                return
             if mode == "valid":
                 self.assertEqual(result, 0, stdout)
                 self.assertEqual(migration, [target], stdout)
@@ -280,11 +297,11 @@ os.execv(os.environ["TEST_REAL_CHMOD"], ["chmod", *sys.argv[1:]])
                 self.assertNotIn("==== 部署成功", stdout)
                 self.assertEqual(migration, [], stdout)
                 self.assertEqual(state.read_text(), initial_state, stdout)
-                self.assertEqual(starts, [previous] if rollback else [], stdout)
-                self.assertEqual(builds, [target, previous] if rollback else [target], stdout)
+                self.assertEqual(starts, [], stdout)
+                self.assertEqual(builds, [target], stdout)
                 self.assertEqual(git("rev-parse", "HEAD"), previous if rollback else target)
                 if rollback:
-                    self.assertIn("代码回滚完成，服务已恢复到 " + previous, stdout)
+                    self.assertIn("已保留正在运行的后端和前端目录", stdout)
 
     def test_unavailable_database_never_skips_backup(self):
         for mode in ("stopped", "inspect-failed", "missing-container"):
@@ -316,6 +333,9 @@ os.execv(os.environ["TEST_REAL_CHMOD"], ["chmod", *sys.argv[1:]])
 
     def test_proxy_publish_records_commit_tag_without_runtime_proxy(self):
         self.run_deploy("valid", proxy=True)
+
+    def test_wrong_origin_restores_previous_backend_and_frontend(self):
+        self.run_deploy("origin-failed", rollback=True)
 
     def test_proxy_remains_available_when_code_is_rolled_back(self):
         self.run_deploy("export-failed", rollback=True, proxy=True)

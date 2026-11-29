@@ -242,7 +242,8 @@ sudo systemctl status nginx --no-pager
 ```text
 rendering.me             -> 127.0.0.1:3000
 www.rendering.me         -> 127.0.0.1:3000
-https://cms.zhomboin.com -> 127.0.0.1:3001
+CMS 页面                -> /srv/rendering-cms/current
+CMS API 与 MCP 发现      -> 127.0.0.1:3001
 ```
 
 ## 登录故障排查

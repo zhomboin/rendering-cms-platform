@@ -15,7 +15,7 @@ cms-rendering-deploy.timer（每小时整点，OnCalendar=hourly）
       3. 无新提交 -> 记录日志退出，不做任何变更
       4. 有新提交 -> 按固定 SOP 发布：
          git pull --ff-only -> docker compose build -> PostgreSQL 备份
-         -> migration -> up -d backend frontend -> 健康检查
+         -> migration -> 启动后端 -> 原子切换前端目录 -> 验证源站页面、脚本与 API
       5. 失败 -> 按失败阶段决定是否回退代码和重建镜像
 ```
 
@@ -63,7 +63,8 @@ sudo systemctl enable --now cms-rendering-deploy.timer
 `/etc/rendering-cms/deploy.env` 可覆盖 `deploy/auto-deploy.env.example` 中列出的全部默认值，常用项：
 
 - `GIT_BRANCH`：跟踪分支，默认 `main`。
-- `HEALTH_URL`：健康检查地址，默认 `http://127.0.0.1:3001/api/v1/health`；修改 `PUBLIC_HTTP_BIND` 时需同步调整。
+- `STATIC_ROOT`、`CMS_SITE_HOST` 和可选 `CMS_ORIGIN_CA` 配置见[前端交付](static-frontend.md)。
+- `HEALTH_URL`：健康检查地址，默认 `http://127.0.0.1:3001/api/v1/health`；修改 `CMS_BACKEND_PORT` 时需同步调整。
 - `BACKUP_KEEP`：备份保留个数，默认 `14`；自动生成的 `.sql.gz` 与手动放入的 `.sql` 按修改时间一起排序，超出部分在成功部署后清理，非法值回退为 `14`。
 - `AUTO_ROLLBACK`：部署失败时是否自动回滚代码，默认 `true`。
 - `NOTIFY_WEBHOOK`：可选 webhook（接收 `{"text": "..."}`），部署成功/失败时通知。
@@ -108,7 +109,7 @@ cat /var/lib/rendering-cms/deploy-state.env
 
 PostgreSQL 运行时，导出和压缩命令必须成功，备份须通过 gzip 校验、解压内容非空且文件权限设置成功，才会继续目标提交的 migration 和容器更新。导出失败、部分导出后失败、压缩失败或空输出均会阻断目标发布，不写入成功部署状态。
 
-备份失败仍遵循原有 `AUTO_ROLLBACK` 配置：关闭时直接结束；开启时回退代码、重建并启动旧提交，再检查健康状态。备份目录与默认保留数量见上面的配置说明。
+备份失败仍遵循原有 `AUTO_ROLLBACK` 配置：关闭时直接结束；开启时恢复成功提交，继续使用运行中的应用与前端目录。备份目录与默认保留数量见上面的配置说明。
 
 本地验证入口为 `scripts/env/test-auto-deploy-backup.py`，使用 Python 3 运行。测试在 `temp/` 内创建隔离 Git 仓库，用外部工具替身执行真实部署主流程，覆盖导出、压缩、空内容、损坏文件、权限失败、正常备份与代码回滚，检查目标发布阻断、成功状态保护和子进程回收；不连接数据库或网络。数据库备份与回退演练的生产验收按 [部署收尾清单](deploy-readiness.md)记录。
 
@@ -119,13 +120,13 @@ PostgreSQL 运行时，导出和压缩命令必须成功，备份须通过 gzip 
 | 失败阶段 | 自动处理 | 原因 |
 | --- | --- | --- |
 | 预检查 / `git fetch` / 工作区脏 | 直接退出，不做任何变更 | 未触碰运行中的服务 |
-| `git pull` / `build` / 备份失败 | 回滚代码到上一成功提交，重建旧镜像并重启 | 数据库未变更，回滚安全 |
+| `git pull` / `build` / 备份失败 | 恢复上次成功提交，保留运行中的应用与当前静态目录 | 新应用尚未启动 |
 | migration 失败 | 只回退代码，不重启容器 | 数据库可能 dirty，盲目重启会放大故障；按 `docs/operations/restore.md` 人工处理 |
-| `up -d` / 健康检查失败 | 回滚代码到上一成功提交，重建旧镜像并重启 | 应用级问题，按 SOP 回退 |
+| `up -d` / 健康检查失败 | 恢复上一成功提交的后端镜像和静态目录，重新核对源站 | 成功记录只在源站检查通过后更新 |
 
 注意：
 
-- 自动回滚只回退应用代码与镜像，绝不自动回滚数据库；migration 后的数据库问题必须人工评估。
+- 自动回滚覆盖应用代码、后端镜像和当前静态目录，绝不自动回滚数据库；migration 后的数据库问题必须人工评估。
 - 服务器工作区有未提交的已跟踪文件改动时部署会中止，这是保护机制；生产服务器不要直接改仓库内文件。
 - 若回滚后健康检查仍失败，服务可能处于不可用状态，配置了 `NOTIFY_WEBHOOK` 会收到告警，需立即人工介入。
 

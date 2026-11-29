@@ -96,11 +96,13 @@ compose() {
 
 # shellcheck source=deploy/build-images.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/build-images.sh"
+source "$(dirname -- "${BASH_SOURCE[0]}")/static-release.sh"
+ARTIFACT_COMPOSE_FILE="$APP_DIR/deploy/docker-compose.artifacts.yml"
 
 wait_health() {
   local i
   for ((i = 1; i <= HEALTH_RETRIES; i++)); do
-    if curl -fsS -m 5 "$HEALTH_URL" >/dev/null 2>&1; then
+    if curl --noproxy '*' -fsS -m 5 "$HEALTH_URL" >/dev/null 2>&1; then
       log "健康检查通过：$HEALTH_URL"
       return 0
     fi
@@ -134,13 +136,7 @@ fi
 LAST_SUCCESS="$(grep -m1 '^LAST_SUCCESS_COMMIT=' "$STATE_FILE" 2>/dev/null | cut -d= -f2- || true)"
 PREV_SUCCESS="$(grep -m1 '^PREVIOUS_SUCCESS_COMMIT=' "$STATE_FILE" 2>/dev/null | cut -d= -f2- || true)"
 
-if [ -z "$TARGET_COMMIT" ]; then
-  if [ -n "$PREV_SUCCESS" ]; then
-    TARGET_COMMIT="$PREV_SUCCESS"
-  elif [ -n "$LAST_SUCCESS" ]; then
-    TARGET_COMMIT="$(git_cmd rev-parse "${LAST_SUCCESS}^" 2>/dev/null || true)"
-  fi
-fi
+TARGET_COMMIT=${TARGET_COMMIT:-$PREV_SUCCESS}
 [ -n "$TARGET_COMMIT" ] || {
   log "错误：无法确定回滚目标提交，请用 --commit <sha> 指定。"
   exit 1
@@ -152,6 +148,14 @@ git_cmd rev-parse --verify -q "$TARGET_COMMIT^{commit}" >/dev/null ||
   }
 TARGET_COMMIT="$(git_cmd rev-parse "$TARGET_COMMIT^{commit}")"
 DEPLOY_IMAGE_TAG="commit-$TARGET_COMMIT"
+if ! git_cmd cat-file -e "$TARGET_COMMIT:deploy/docker-compose.artifacts.yml"; then
+  log "该提交需要容器站点配置，请按系统 Nginx 切换手册执行整套回退。"
+  exit 1
+fi
+if [[ -n "$(git_cmd status --porcelain --untracked-files=no)" ]]; then
+  log "存在未提交的修改，回滚已停止。"
+  exit 1
+fi
 
 # 解析数据库备份
 if [ -n "$BACKUP_FILE" ] && [ "$BACKUP_FILE" = "latest" ]; then
@@ -231,22 +235,23 @@ fi
 log "回滚代码到 $TARGET_COMMIT ……"
 git_cmd reset --hard "$TARGET_COMMIT"
 
-log "重建镜像并启动应用……"
-compose_build
-compose up -d backend frontend
-
-wait_health || {
-  log "回滚后健康检查失败，请查看容器日志：docker compose logs backend"
-  exit 1
+deploy_target() {
+  prepare_saved_release || return 1
+  start_release || return 1
+  record_release "$TARGET_COMMIT" "$LAST_SUCCESS"
 }
 
-# 更新状态文件，把本次回滚记录为当前成功状态
-cat >"$STATE_FILE" <<EOF
-LAST_SUCCESS_COMMIT=$TARGET_COMMIT
-LAST_SUCCESS_AT=$(date -Is)
-PREVIOUS_SUCCESS_COMMIT=${LAST_SUCCESS:-}
-LAST_IMAGE_TAG=$DEPLOY_IMAGE_TAG
-EOF
+if ! deploy_target; then
+  log "目标应用未通过检查，未登记回滚成功。"
+  if [[ -z "$BACKUP_FILE" && -n "$LAST_SUCCESS" && "$TARGET_COMMIT" != "$LAST_SUCCESS" ]]; then
+    log "恢复之前的成功发布：$LAST_SUCCESS"
+    git_cmd reset --hard "$LAST_SUCCESS"
+    DEPLOY_IMAGE_TAG="commit-$LAST_SUCCESS"
+    prepare_saved_release
+    start_release
+  fi
+  exit 1
+fi
 
 log "==== 回滚完成：$TARGET_COMMIT ===="
 log "后续建议："

@@ -8,9 +8,9 @@
 - Compose 目录：`deploy/`。
 - 生产环境变量：`/etc/rendering-cms/production.env`，权限必须为 `600`（由 `deploy/setup.sh` 从旧位置 `deploy/production.env` 迁移；未启用自动部署的环境先使用 `deploy/production.env`）。
 - 现有 Rendering 博客端口：`127.0.0.1:3000`，由宿主机 Nginx 转发 `rendering.me` 和 `www.rendering.me`。
-- CMS 生产入口端口：默认由 `frontend` 容器绑定 `127.0.0.1:3001`。
+- CMS 生产入口端口：Go API 默认绑定 `127.0.0.1:3001`。
 - 对象存储：生产使用 Cloudflare R2，后端通过 R2 S3 API 生成预签名上传和下载 URL。
-- 公网 HTTPS：由宿主机 Nginx、Caddy 或负载均衡器转发到 `127.0.0.1:3000` 和 `127.0.0.1:3001`。
+- 公网 HTTPS：由系统 Nginx 提供 CMS 静态页面，博客和 CMS API 分别转发到 `127.0.0.1:3000` 和 `127.0.0.1:3001`。
 - 备份目录：自动部署环境使用 `/var/lib/rendering-cms/backups/`；未启用自动部署时使用应用目录下的 `backups/`。均不得提交到 Git。
 
 ## 生产访问入口
@@ -31,7 +31,7 @@ df -h
 
 检查项：
 
-- `postgres`、`backend`、`frontend` 均处于运行状态。
+- `postgres` 和 `backend` 正常运行，系统 Nginx 能读取当前前端版本目录。
 - `backend` 健康检查为 `healthy`。
 - `/api/v1/health` 返回 `{"status":"ok"}`。
 - 磁盘空间充足，备份目录和 Docker volume 所在磁盘没有接近满盘。
@@ -84,13 +84,13 @@ curl -fsS https://cms.zhomboin.com/api/v1/articles
 
 ```bash
 cd /opt/rendering-cms-platform/deploy
-docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.prod.yml stop backend frontend
+docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.prod.yml stop backend
 ```
 
 启动应用容器：
 
 ```bash
-docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.prod.yml up -d backend frontend
+docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.prod.yml start backend
 ```
 
 停止全部容器，保留 volume：
@@ -110,17 +110,17 @@ cd /opt/rendering-cms-platform/deploy
 docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.prod.yml logs -f backend
 ```
 
-查看前端 Nginx 日志：
+查看系统 Nginx 日志：
 
 ```bash
-docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.prod.yml logs -f frontend
+sudo tail -n 100 /var/log/nginx/error.log
 ```
 
 导出最近日志：
 
 ```bash
 mkdir -p ../temp
-docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.prod.yml logs --since=1h backend frontend > ../temp/rendering-cms-logs-$(date +%Y%m%d-%H%M%S).log
+docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.prod.yml logs --since=1h backend > ../temp/rendering-cms-logs-$(date +%Y%m%d-%H%M%S).log
 ```
 
 ## 备份 SOP
@@ -154,9 +154,9 @@ docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.pr
 排查顺序：
 
 1. 请求 `curl -fsS http://127.0.0.1:3001/api/v1/health`。
-2. 查看 `frontend` Nginx 日志。
+2. 查看系统 Nginx 站点错误日志。
 3. 查看 `backend` 日志。
-4. 确认 `deploy/nginx/frontend.conf` 中 `/api/v1/` 代理仍指向 `backend:8080`。
+4. 确认系统 Nginx 的 `/api/v1/` 和 MCP 发现路径均指向后端回环端口。
 5. 如果通过其他域名访问，确认 `FRONTEND_ORIGINS` 包含该完整来源。
 
 ### 登录失败次数异常

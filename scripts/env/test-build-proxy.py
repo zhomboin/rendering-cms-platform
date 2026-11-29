@@ -49,6 +49,7 @@ class BuildProxyTest(unittest.TestCase):
             env = {k: v for k, v in os.environ.items() if k not in PROXY_KEYS}
             env.update(
                 TRACE=str(trace),
+                ARTIFACT_COMPOSE_FILE="artifacts.yml",
                 HELPER=str(ROOT / "deploy/build-images.sh"),
                 BUILD_PROXY_URL=proxy,
                 BUILD_PROXY_COMPOSE_FILE=str(model),
@@ -77,7 +78,7 @@ exit "$status"
     def test_direct_build_and_no_environment_leak(self):
         result, records = self.invoke()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(records[0]["args"], ["build"])
+        self.assertEqual(records[0]["args"], ["-f", "artifacts.yml", "build"])
         self.assertEqual(records[0]["env"]["COMPOSE_PARALLEL_LIMIT"], "1")
         self.assertTrue(all(value is None for value in records[-1]["env"].values()))
 
@@ -114,7 +115,7 @@ exit "$status"
         for name in ("auto-deploy.sh", "rollback.sh"):
             source = (ROOT / "deploy" / name).read_text()
             self.assertIn('/build-images.sh"', source)
-            self.assertIn("compose_build", source)
+            self.assertIn('/static-release.sh"', source)
             self.assertNotIn("\ncompose build", source)
 
 
