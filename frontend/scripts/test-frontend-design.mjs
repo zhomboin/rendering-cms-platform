@@ -262,8 +262,8 @@ test('删除文章须重新确认变更的版本，失败可重试', async (t) =
     version: 2,
   };
   await page.addInitScript(() => {
-    localStorage.setItem('rendering-cms-user', JSON.stringify({ role: 'admin' }));
-    localStorage.setItem('rendering-cms-article-editor-draft:delete-example', '本地草稿');
+    localStorage.setItem('rendering-cms-user', JSON.stringify({ userId: 'admin', role: 'admin' }));
+    localStorage.setItem('rendering-cms-article-editor-draft:admin:delete-example', '本地草稿');
   });
   let deleted = false;
   const versions = [];
@@ -321,7 +321,7 @@ test('删除文章须重新确认变更的版本，失败可重试', async (t) =
   assert.equal(await page.getByRole('link', { name: article.title }).count(), 0);
   assert.equal(
     await page.evaluate(() =>
-      localStorage.getItem('rendering-cms-article-editor-draft:delete-example'),
+      localStorage.getItem('rendering-cms-article-editor-draft:admin:delete-example'),
     ),
     null,
   );
@@ -351,4 +351,98 @@ test('编辑角色的文章菜单隐藏删除入口', async (t) => {
   await page.getByRole('button', { name: '更多操作：草稿' }).click();
   await page.getByRole('menuitem', { name: '设为私有' }).waitFor();
   assert.equal(await page.getByRole('menuitem', { name: '删除文章' }).count(), 0);
+});
+
+test('独立阅读页先检查会话，换账号重取正文，另一标签退出后立即关闭阅读页', async (t) => {
+  const page = await newPage(t, false);
+  const context = page.context();
+  const credentials = [];
+  await context.route('**/api/v1/admin/articles', (route) => {
+    const token = route.request().headers().authorization;
+    credentials.push(token);
+    return route.fulfill({
+      json: [
+        {
+          articleId: 'record',
+          status: 'private',
+          title: token === 'Bearer first' ? '第一份正文' : '第二份正文',
+          bodyMdx: '正文',
+          tags: [],
+        },
+      ],
+    });
+  });
+  const path = '/admin/articles/record/read';
+  await page.goto(origin + path);
+  await page.getByLabel('工作邮箱').waitFor();
+  assert.deepEqual(credentials, []);
+
+  const other = await context.newPage();
+  await other.goto(origin + '/admin/login');
+  const changeAccount = async (name) => {
+    await other.route('**/api/v1/auth/login', (route) =>
+      route.fulfill({
+        json: {
+          token: name,
+          refreshToken: name + '-refresh',
+          user: { userId: name, email: name + '@example.test', name, role: 'editor' },
+        },
+      }),
+    );
+    await other.goto(origin + '/admin/login?redirect=%2Fadmin%2Fassets');
+    await other.getByLabel('工作邮箱').fill(name + '@example.test');
+    await other.getByLabel('密码', { exact: true }).fill('fixture-password');
+    await other.getByRole('button', { name: /^登\s*录$/ }).click();
+    await other.waitForURL('**/admin/assets');
+  };
+  await other.route('**/api/v1/admin/assets', (route) => route.fulfill({ json: [] }));
+  await changeAccount('first');
+  await page.goto(origin + path);
+  await page.getByRole('heading', { name: '第一份正文' }).waitFor();
+  await changeAccount('second');
+  await page.getByRole('heading', { name: '第二份正文' }).waitFor();
+  assert.equal(await page.getByText('第一份正文').count(), 0);
+  await other.getByRole('button', { name: /账号菜单/ }).click();
+  await other.getByText('退出登录', { exact: true }).click();
+  await page.getByLabel('工作邮箱').waitFor();
+  assert.equal(await page.getByText('第二份正文').count(), 0);
+  assert.ok(credentials.includes('Bearer first') && credentials.includes('Bearer second'));
+});
+
+test('退出期间返回的刷新结果不能恢复旧会话', async (t) => {
+  const page = await newPage(t, false);
+  await page.goto(origin + '/admin/login');
+  await page.evaluate(() => {
+    localStorage.setItem('rendering-cms-token', 'expired');
+    localStorage.setItem('rendering-cms-refresh-token', 'refresh');
+  });
+  await page.route('**/api/v1/admin/articles', (route) => route.fulfill({ status: 401, json: {} }));
+  let resume, started;
+  const waiting = new Promise((resolve) => {
+    started = resolve;
+  });
+  const gate = new Promise((resolve) => {
+    resume = resolve;
+  });
+  await page.route('**/api/v1/auth/refresh', async (route) => {
+    started();
+    await gate;
+    await route.fulfill({ json: { token: 'late-token', refreshToken: 'late-refresh' } });
+  });
+  const other = await page.context().newPage();
+  await other.goto(origin + '/admin/login');
+  await page.goto(origin + '/admin/articles/record/read');
+  try {
+    await waiting;
+    await other.evaluate(() => localStorage.clear());
+    await page.getByLabel('工作邮箱').waitFor();
+  } finally {
+    resume();
+  }
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.evaluate(() => localStorage.getItem('rendering-cms-token')), null);
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem('rendering-cms-refresh-token')),
+    null,
+  );
 });

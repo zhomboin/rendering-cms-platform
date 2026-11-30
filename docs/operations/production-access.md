@@ -119,7 +119,7 @@ insert into users (
   password_hash,
   role
 ) values (
-  'admin@rendering.me',
+  'admin@example.invalid',
   'Admin',
   crypt('替换成强密码', gen_salt('bf', 12)),
   'admin'

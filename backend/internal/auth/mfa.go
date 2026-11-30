@@ -36,19 +36,18 @@ const mfaInvalidCodeFailure = "mfa_invalid_code"
 
 // EmailSender 邮件发送接口，由 internal/mail.SMTPSender 实现。
 type EmailSender interface {
-	SendLoginCode(to string, code string, ttl time.Duration) error
+	SendLoginCode(ctx context.Context, to string, code string, ttl time.Duration) error
 }
 
 // CodeLogger 开发调试日志函数；仅 LOGIN_MFA_DEV_LOG 开启时由 main 注入 logger.Info。
 type CodeLogger func(message string, args ...any)
 
-// EmailCodeStore 邮件验证码与登录 IP 基线的存取接口，*dbgen.Queries 满足。
+// EmailCodeStore 用账户锁串行发码，并维护验证尝试与登录 IP 基线。
 type EmailCodeStore interface {
-	CreateLoginEmailCode(ctx context.Context, arg dbgen.CreateLoginEmailCodeParams) (dbgen.LoginEmailCode, error)
-	GetLatestActiveLoginEmailCode(ctx context.Context, email string) (dbgen.LoginEmailCode, error)
+	withIssueLock(context.Context, pgtype.UUID, func(codeIssueQueries) error) error
+	GetLatestLoginEmailCode(ctx context.Context, email string) (dbgen.LoginEmailCode, error)
 	ConsumeLoginEmailCodeAttempt(ctx context.Context, arg dbgen.ConsumeLoginEmailCodeAttemptParams) (int32, error)
 	ClaimLoginEmailCode(ctx context.Context, codeID pgtype.UUID) (int64, error)
-	CountRecentLoginEmailCodes(ctx context.Context, arg dbgen.CountRecentLoginEmailCodesParams) (int64, error)
 	UpdateUserLastLoginIPHash(ctx context.Context, arg dbgen.UpdateUserLastLoginIPHashParams) error
 }
 
@@ -172,21 +171,29 @@ func (svc *loginService) mfaRequired(ctx context.Context, user UserRecord, ipHas
 	return EvaluateLoginRisk(ipChanged, outcomes), nil
 }
 
-// codeRecentlySent 判断该邮箱最近一次验证码是否仍在重发间隔内；无激活验证码返回 false。
-func (svc *loginService) codeRecentlySent(ctx context.Context, email string) (bool, error) {
-	latest, err := svc.codes.GetLatestActiveLoginEmailCode(ctx, email)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
+func (svc *loginService) issueLoginCode(ctx context.Context, user UserRecord, reuseRecent bool) error {
+	userID, err := uuid.Parse(user.UserID)
 	if err != nil {
-		return false, err
+		return err
 	}
-	return latest.CreatedAt.Valid && svc.now().Sub(latest.CreatedAt.Time) < loginCodeResendInterval, nil
+	id := pgtype.UUID{Bytes: userID, Valid: true}
+	return svc.codes.withIssueLock(ctx, id, func(q codeIssueQueries) error {
+		latest, err := q.GetLatestLoginEmailCode(ctx, user.Email)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if err == nil && latest.CreatedAt.Valid && svc.now().Sub(latest.CreatedAt.Time) < loginCodeResendInterval {
+			if reuseRecent && latest.UserID == id && !latest.UsedAt.Valid && latest.Attempts < loginCodeMaxVerifyAttempts && latest.ExpiresAt.Time.After(svc.now()) {
+				return nil
+			}
+			return &mfaDispatchError{status: http.StatusTooManyRequests, message: "验证码发送过于频繁，请稍后再试"}
+		}
+		return svc.dispatchLoginCode(ctx, q, user, id)
+	})
 }
 
-// dispatchLoginCode 生成验证码、入库并发送；已知限流与发送失败以 *mfaDispatchError 返回状态码。
-func (svc *loginService) dispatchLoginCode(ctx context.Context, user UserRecord) error {
-	count, err := svc.codes.CountRecentLoginEmailCodes(ctx, dbgen.CountRecentLoginEmailCodesParams{
+func (svc *loginService) dispatchLoginCode(ctx context.Context, q codeIssueQueries, user UserRecord, userID pgtype.UUID) error {
+	count, err := q.CountRecentLoginEmailCodes(ctx, dbgen.CountRecentLoginEmailCodesParams{
 		Email:     user.Email,
 		CreatedAt: pgtype.Timestamptz{Time: svc.now().Add(-time.Hour), Valid: true},
 	})
@@ -201,12 +208,11 @@ func (svc *loginService) dispatchLoginCode(ctx context.Context, user UserRecord)
 	if err != nil {
 		return err
 	}
-	userID, err := uuid.Parse(user.UserID)
-	if err != nil {
-		return fmt.Errorf("parse user id: %w", err)
+	if err := q.ExpireLoginEmailCodes(ctx, user.Email); err != nil {
+		return err
 	}
-	_, err = svc.codes.CreateLoginEmailCode(ctx, dbgen.CreateLoginEmailCodeParams{
-		UserID:    pgtype.UUID{Bytes: userID, Valid: true},
+	_, err = q.CreateLoginEmailCode(ctx, dbgen.CreateLoginEmailCodeParams{
+		UserID:    userID,
 		Email:     user.Email,
 		CodeHash:  HashLoginCode(svc.secret, code),
 		ExpiresAt: pgtype.Timestamptz{Time: svc.now().Add(loginCodeTTL), Valid: true},
@@ -216,7 +222,7 @@ func (svc *loginService) dispatchLoginCode(ctx context.Context, user UserRecord)
 	}
 
 	if svc.sender != nil {
-		if err := svc.sender.SendLoginCode(user.Email, code, loginCodeTTL); err != nil {
+		if err := svc.sender.SendLoginCode(ctx, user.Email, code, loginCodeTTL); err != nil {
 			return &mfaDispatchError{status: http.StatusInternalServerError, message: "验证码邮件发送失败"}
 		}
 		return nil
@@ -239,16 +245,9 @@ func (svc *loginService) writeDispatchError(w http.ResponseWriter, err error) {
 
 // issueChallengeResponse 发送验证码并返回挑战响应；重发间隔内已有验证码时跳过发送，复用现有验证码。
 func (svc *loginService) issueChallengeResponse(w http.ResponseWriter, r *http.Request, user UserRecord) {
-	recentlySent, err := svc.codeRecentlySent(r.Context(), user.Email)
-	if err != nil {
-		writeAuthError(w, http.StatusInternalServerError, "登录安全检查失败")
+	if err := svc.issueLoginCode(r.Context(), user, true); err != nil {
+		svc.writeDispatchError(w, err)
 		return
-	}
-	if !recentlySent {
-		if err := svc.dispatchLoginCode(r.Context(), user); err != nil {
-			svc.writeDispatchError(w, err)
-			return
-		}
 	}
 	challengeToken, err := IssueMFAChallengeToken(svc.secret, user.UserID, user.Role, user.Email, svc.now)
 	if err != nil {
@@ -285,12 +284,16 @@ func NewMFAVerifyHandler(deps LoginDeps) http.HandlerFunc {
 			return
 		}
 		user, err := svc.finder.FindUserByEmail(r.Context(), claims.Subject)
-		if err != nil || user.Role != "admin" && user.Role != "editor" {
+		if err != nil || user.UserID != claims.UserID || user.Role != "admin" && user.Role != "editor" {
 			writeAuthError(w, http.StatusUnauthorized, "登录验证已失效，请重新登录")
 			return
 		}
 
-		record, err := svc.codes.GetLatestActiveLoginEmailCode(r.Context(), user.Email)
+		ipHash := ipHashFromRequest(r)
+		if !svc.allowLoginAttempt(w, r, user.Email, ipHash) {
+			return
+		}
+		record, err := svc.codes.GetLatestLoginEmailCode(r.Context(), user.Email)
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeAuthError(w, http.StatusUnauthorized, "验证码错误或已过期")
 			return
@@ -299,7 +302,7 @@ func NewMFAVerifyHandler(deps LoginDeps) http.HandlerFunc {
 			writeAuthError(w, http.StatusInternalServerError, "登录安全检查失败")
 			return
 		}
-		if !record.ExpiresAt.Valid || !record.ExpiresAt.Time.After(svc.now()) {
+		if record.UserID.String() != user.UserID || record.UsedAt.Valid || !record.ExpiresAt.Valid || !record.ExpiresAt.Time.After(svc.now()) {
 			writeAuthError(w, http.StatusUnauthorized, "验证码错误或已过期")
 			return
 		}
@@ -318,7 +321,7 @@ func NewMFAVerifyHandler(deps LoginDeps) http.HandlerFunc {
 		}
 		if subtle.ConstantTimeCompare([]byte(HashLoginCode(svc.secret, request.Code)), []byte(record.CodeHash)) != 1 {
 			// 验证码猜错计入 login_attempts，让既有三级锁定规则覆盖验证码爆破阶段。
-			recordLoginAttempt(r.Context(), svc.attempts, user.Email, ipHashFromRequest(r), false, mfaInvalidCodeFailure)
+			recordLoginAttempt(r.Context(), svc.attempts, user.Email, ipHash, false, mfaInvalidCodeFailure)
 			writeAuthError(w, http.StatusUnauthorized, "验证码错误或已过期")
 			return
 		}
@@ -337,7 +340,6 @@ func NewMFAVerifyHandler(deps LoginDeps) http.HandlerFunc {
 			writeAuthError(w, http.StatusInternalServerError, "登录令牌生成失败")
 			return
 		}
-		ipHash := ipHashFromRequest(r)
 		recordLoginAttempt(r.Context(), svc.attempts, user.Email, ipHash, true, "")
 		svc.updateLastLoginIP(r.Context(), user.UserID, ipHash)
 
@@ -370,28 +372,17 @@ func NewMFAResendHandler(deps LoginDeps) http.HandlerFunc {
 			return
 		}
 		user, err := svc.finder.FindUserByEmail(r.Context(), claims.Subject)
-		if err != nil || user.Role != "admin" && user.Role != "editor" {
+		if err != nil || user.UserID != claims.UserID || user.Role != "admin" && user.Role != "editor" {
 			writeAuthError(w, http.StatusUnauthorized, "登录验证已失效，请重新登录")
 			return
 		}
 
-		latest, err := svc.codes.GetLatestActiveLoginEmailCode(r.Context(), user.Email)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			writeAuthError(w, http.StatusInternalServerError, "登录安全检查失败")
+		if !svc.allowLoginAttempt(w, r, user.Email, ipHashFromRequest(r)) {
 			return
 		}
-		if err == nil && latest.CreatedAt.Valid && svc.now().Sub(latest.CreatedAt.Time) < loginCodeResendInterval {
-			writeAuthError(w, http.StatusTooManyRequests, "验证码发送过于频繁，请稍后再试")
-			return
-		}
-
-		// 先完成限流与新码发送，成功后再作废旧码，避免限流或发送失败后用户失去可用验证码。
-		if err := svc.dispatchLoginCode(r.Context(), user); err != nil {
+		if err := svc.issueLoginCode(r.Context(), user, false); err != nil {
 			svc.writeDispatchError(w, err)
 			return
-		}
-		if err == nil {
-			_, _ = svc.codes.ClaimLoginEmailCode(r.Context(), latest.CodeID)
 		}
 		writeJSON(w, http.StatusOK, MFAResendResponse{ExpiresIn: int(loginCodeTTL.Seconds())})
 	}

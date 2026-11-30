@@ -13,8 +13,8 @@ import {
   UserOutlined,
 } from '@ant-design/icons';
 import { useState } from 'react';
-import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { clearAuthToken, getAuthToken, getAuthUser } from '../api/auth';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { clearAuthToken, getAuthUser } from '../api/auth';
 import './AdminLayout.css';
 
 const { Header, Sider, Content } = Layout;
@@ -44,12 +44,7 @@ export default function AdminLayout() {
   const screens = useBreakpoint();
   const isMobile = !screens.md;
   const collapsed = navPreference ?? !screens.lg;
-  const authToken = getAuthToken();
   const authUser = getAuthUser();
-
-  if (!authToken) {
-    return <Navigate to="/admin/login" replace state={{ from: location }} />;
-  }
 
   const menuItems =
     authUser?.role === 'admin' ? [...baseMenuItems, postBridgeItem, mcpItem] : baseMenuItems;

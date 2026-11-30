@@ -1,6 +1,9 @@
 package auth
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 type LoginLockoutDecision struct {
 	Locked      bool
@@ -22,27 +25,33 @@ var loginLockoutRules = []loginLockoutRule{
 
 func EvaluateLoginLockout(now time.Time, recentFailures []time.Time) LoginLockoutDecision {
 	var decision LoginLockoutDecision
+	failures := slices.Clone(recentFailures)
+	slices.SortFunc(failures, time.Time.Compare)
 	for _, rule := range loginLockoutRules {
-		count := 0
-		var latest time.Time
-		for _, failedAt := range recentFailures {
-			if now.Sub(failedAt) <= rule.window {
-				count++
-				if failedAt.After(latest) {
-					latest = failedAt
-				}
-			}
-		}
-		if count >= rule.limit {
+		// 以触发阈值的失败事件为起点计算解锁时间，整个锁定期保留有效。
+		for i := len(failures) - 1; i >= rule.limit-1; i-- {
+			latest := failures[i]
 			lockedUntil := latest.Add(rule.duration)
-			if now.Before(lockedUntil) && (!decision.Locked || lockedUntil.After(decision.LockedUntil)) {
+			if !lockedUntil.After(now) || !lockedUntil.After(decision.LockedUntil) {
+				break
+			}
+			if latest.Sub(failures[i-rule.limit+1]) <= rule.window {
 				decision = LoginLockoutDecision{
 					Locked:      true,
 					Duration:    rule.duration,
 					LockedUntil: lockedUntil,
 				}
+				break
 			}
 		}
 	}
 	return decision
+}
+
+func lockoutHistoryStart(now time.Time) time.Time {
+	var lookback time.Duration
+	for _, rule := range loginLockoutRules {
+		lookback = max(lookback, rule.duration+rule.window)
+	}
+	return now.Add(-lookback)
 }

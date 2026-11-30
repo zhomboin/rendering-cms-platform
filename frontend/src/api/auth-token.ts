@@ -9,33 +9,93 @@ export interface AuthUser {
   role: 'admin' | 'editor' | string;
 }
 
-export function setAuthToken(token: string) {
-	window.localStorage.setItem(AUTH_TOKEN_KEY, token);
+const sessionChange = 'cms-session-change';
+const sessionKey = 'rendering-cms-session';
+interface StoredSession {
+  id: string;
+  user: AuthUser;
+  token: string;
+  refreshToken: string;
 }
 
-export function setRefreshToken(token: string) {
-	window.localStorage.setItem(AUTH_REFRESH_TOKEN_KEY, token);
+function readSession(): StoredSession | null {
+  const raw = window.localStorage.getItem(sessionKey);
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw);
+    return value?.id && value.token && value.refreshToken && value.user ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getSessionIdentity() {
+  const current = readSession();
+  if (current) return current.id;
+  if (!window.localStorage.getItem(AUTH_TOKEN_KEY)) return null;
+  return 'stored:' + (window.localStorage.getItem(AUTH_USER_KEY) ?? 'authenticated');
+}
+
+export function subscribeToSession(notify: () => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (
+      event.storageArea === window.localStorage &&
+      (event.key === null ||
+        event.key === sessionKey ||
+        event.key === AUTH_TOKEN_KEY ||
+        event.key === AUTH_USER_KEY)
+    ) {
+      notify();
+    }
+  };
+  window.addEventListener('storage', onStorage);
+  window.addEventListener(sessionChange, notify);
+  return () => {
+    window.removeEventListener('storage', onStorage);
+    window.removeEventListener(sessionChange, notify);
+  };
+}
+
+export function saveTokens(token: string, refreshToken: string) {
+  const current = readSession();
+  if (current) {
+    window.localStorage.setItem(sessionKey, JSON.stringify({ ...current, token, refreshToken }));
+    return;
+  }
+  window.localStorage.setItem(AUTH_REFRESH_TOKEN_KEY, refreshToken);
+  window.localStorage.setItem(AUTH_TOKEN_KEY, token);
+}
+
+export function startSession(token: string, refreshToken: string, user: AuthUser) {
+  const id = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+  window.localStorage.setItem(sessionKey, JSON.stringify({ id, user, token, refreshToken }));
+  clearSeparateKeys();
+  window.dispatchEvent(new Event(sessionChange));
+}
+
+function clearSeparateKeys() {
+  window.localStorage.removeItem(AUTH_TOKEN_KEY);
+  window.localStorage.removeItem(AUTH_REFRESH_TOKEN_KEY);
+  window.localStorage.removeItem(AUTH_USER_KEY);
 }
 
 export function clearAuthToken() {
-	window.localStorage.removeItem(AUTH_TOKEN_KEY);
-	window.localStorage.removeItem(AUTH_REFRESH_TOKEN_KEY);
-	window.localStorage.removeItem(AUTH_USER_KEY);
+  clearSeparateKeys();
+  window.localStorage.removeItem(sessionKey);
+  window.dispatchEvent(new Event(sessionChange));
 }
 
 export function getAuthToken() {
-	return window.localStorage.getItem(AUTH_TOKEN_KEY);
+  return readSession()?.token ?? window.localStorage.getItem(AUTH_TOKEN_KEY);
 }
 
 export function getRefreshToken() {
-	return window.localStorage.getItem(AUTH_REFRESH_TOKEN_KEY);
-}
-
-export function setAuthUser(user: AuthUser) {
-  window.localStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
+  return readSession()?.refreshToken ?? window.localStorage.getItem(AUTH_REFRESH_TOKEN_KEY);
 }
 
 export function getAuthUser(): AuthUser | null {
+  const current = readSession();
+  if (current) return current.user;
   const value = window.localStorage.getItem(AUTH_USER_KEY);
   if (!value) return null;
 

@@ -1,13 +1,4 @@
 import { apiPost } from './client';
-import {
-  clearAuthToken,
-  getAuthToken,
-  getAuthUser,
-  getRefreshToken,
-  setAuthToken,
-  setAuthUser,
-  setRefreshToken,
-} from './auth-token';
 import type { AuthUser } from './auth-token';
 
 export interface LoginRequest {
@@ -59,5 +50,5 @@ export function resendLoginCode(values: MFAResendRequest) {
   return apiPost<MFAResendResponse>('/auth/mfa/resend', values);
 }
 
-export { clearAuthToken, getAuthToken, getAuthUser, getRefreshToken, setAuthToken, setAuthUser, setRefreshToken };
+export { clearAuthToken, getAuthUser, startSession } from './auth-token';
 export type { AuthUser };

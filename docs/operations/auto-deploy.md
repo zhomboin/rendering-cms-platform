@@ -4,7 +4,7 @@
 
 ## 触发机制
 
-生产的 `cms-rendering-deploy.timer` 已启用，状态为 `active (waiting)`。2026-11-17 15:00（北京时间）的定时触发已核对，部署服务退出结果为 `success`。
+已留存的生产验收记录显示 `cms-rendering-deploy.timer` 在 2026-11-17 15:00（北京时间）已启用并按时触发，部署服务退出结果为 `success`。当前运行状态以现场查询为准。
 
 ```text
 cms-rendering-deploy.timer（每小时整点，OnCalendar=hourly）
@@ -27,7 +27,7 @@ cms-rendering-deploy.timer（每小时整点，OnCalendar=hourly）
 | --- | --- | --- |
 | `/opt/rendering-cms-platform` | 应用代码（Git 仓库） | 仓库属主 |
 | `/etc/rendering-cms/production.env` | 生产环境变量（含密钥） | `0600` |
-| `/etc/rendering-cms/deploy.env` | 自动部署配置（可选） | `0644` |
+| `/etc/rendering-cms/deploy.env` | 自动部署配置（可含 webhook 凭据） | `0600` |
 | `/var/log/rendering-cms/` | 部署日志 `deploy.log`、回滚日志 `rollback.log`（追加写入，logrotate 轮转） | `0750` |
 | `/var/lib/rendering-cms/backups/` | PostgreSQL 备份（migration 前自动生成） | `0700` |
 | `/var/lib/rendering-cms/deploy-state.env` | 最近两次成功部署的提交记录 | - |
@@ -50,7 +50,7 @@ git pull --ff-only
 sudo bash deploy/setup.sh
 ```
 
-`setup.sh` 创建部署目录并使用 `/etc/rendering-cms/production.env` 作为生产配置，生成 systemd 单元（直接写入服务器 `/etc/systemd/system/`，仓库内不保存单元文件）与 logrotate，并在 `production.env` 不含占位值时自动启用 timer。
+`setup.sh` 创建部署目录并使用 `/etc/rendering-cms/production.env` 作为生产配置，生成 systemd 单元（直接写入服务器 `/etc/systemd/system/`，仓库内不保存单元文件）与 logrotate，配置中没有占位值且 Compose 校验通过后启用 timer。
 
 `production.env` 仍是占位值时，setup 不会启用 timer；填好真实配置后手动启用：
 
@@ -107,7 +107,7 @@ cat /var/lib/rendering-cms/deploy-state.env
 
 ## 备份失败保护
 
-PostgreSQL 运行时，导出和压缩命令必须成功，备份须通过 gzip 校验、解压内容非空且文件权限设置成功，才会继续目标提交的 migration 和容器更新。导出失败、部分导出后失败、压缩失败或空输出均会阻断目标发布，不写入成功部署状态。
+PostgreSQL 运行时，导出和压缩命令必须成功，备份须通过 gzip 校验、解压内容非空且文件权限设置成功，才会继续目标提交的 migration 和容器更新。导出失败、部分导出后失败、压缩失败或空输出均会阻断目标发布，失败产物不会出现在可恢复的备份列表中。
 
 备份失败仍遵循原有 `AUTO_ROLLBACK` 配置：关闭时直接结束；开启时恢复成功提交，继续使用运行中的应用与前端目录。备份目录与默认保留数量见上面的配置说明。
 
@@ -144,7 +144,7 @@ sudo /opt/rendering-cms-platform/deploy/rollback.sh --backup latest
 
 ```
 
-回滚脚本与自动部署共用锁文件。使用 `--backup` 时，先停后端、终止数据库连接、重建空库，再按单事务导入。SQL 失败时停止后续部署。详见 [数据库恢复](restore.md)。
+回滚脚本与自动部署共用锁文件。使用 `--backup` 时，先检查 SQL 可读且非空，压缩备份须能完整解压且解压内容非空。预检通过后才停后端、终止数据库连接、重建空库，再按单事务导入。SQL 失败时停止后续部署。详见 [数据库恢复](restore.md)。
 
 回滚前按批准范围暂停 timer 并确认没有正在执行的部署。确认服务稳定且目标提交可再次发布后，按批准状态恢复定时器。
 
@@ -161,7 +161,7 @@ sudo chown -R rendering-deploy:rendering-deploy /opt/rendering-cms-platform
 sudo bash deploy/setup.sh --user rendering-deploy
 ```
 
-注意：`docker` 组等价于 root 权限，该方案主要价值是隔离文件属主与 Git 凭据，不是安全边界。
+安装会将两个配置文件设置为服务账号所有、权限 `0600`，systemd 使用该账号的主组。首次切换前按[静态交付手册](static-frontend.md)核对服务账号对静态目录的写权限。`docker` 组拥有等同 root 的容器管理权限。
 
 ## 与手动发布的关系
 

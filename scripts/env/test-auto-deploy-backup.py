@@ -268,8 +268,12 @@ os.execv(os.environ["TEST_REAL_CHMOD"], ["chmod", *sys.argv[1:]])
                 self.assertEqual(state.read_text(), initial_state)
                 self.assertEqual(git("rev-parse", "HEAD"), previous)
                 return
-            self.assertEqual(len(backups), 1, stdout)
-            self.assertEqual(backups[0].stat().st_mode & 0o777, 0o600)
+            self.assertFalse(list((base / "backups").glob(".pgdump.*")), stdout)
+            if mode in ("valid", "origin-failed"):
+                self.assertEqual(len(backups), 1, stdout)
+                self.assertEqual(backups[0].stat().st_mode & 0o777, 0o600)
+            else:
+                self.assertEqual(backups, [], stdout)
             if mode == "origin-failed":
                 self.assertNotEqual(result, 0, stdout)
                 self.assertEqual(starts, [target, previous], stdout)

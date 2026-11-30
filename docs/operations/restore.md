@@ -48,7 +48,7 @@ sudo bash static-release.sh activate "$APP_IMAGE_TAG"
 sudo bash static-release.sh verify "$APP_IMAGE_TAG"
 ```
 
-需要覆盖原库并同步回退代码时，使用 [回滚脚本](auto-deploy.md#手动回滚)中经批准的 `--commit` 与具体 `--backup` 文件。脚本会停止后端并删除、重建目标数据库。SQL 导入失败时脚本退出并保持后端停机。
+需要覆盖原库并同步回退代码时，使用 [回滚脚本](auto-deploy.md#手动回滚)中经批准的 `--commit` 与具体 `--backup` 文件。脚本先检查备份完整可读且 SQL 非空，通过后才停止后端并删除、重建目标数据库。SQL 导入失败时脚本退出并保持后端停机。
 
 ## 恢复后检查
 

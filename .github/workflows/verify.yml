@@ -112,10 +112,14 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - name: 验证本地开发配置与端口绑定
+        run: bash scripts/env/test-dev-scripts.sh
       - name: 验证部署异常路径
         run: |
           for file in deploy/{auto-deploy,rollback,build-images,static-release}.sh; do bash -n "$file"; done
           python3 scripts/env/test-auto-deploy-backup.py
           python3 scripts/env/test-auto-deploy-logging.py
+          python3 scripts/env/test-deploy-setup.py
           python3 scripts/env/test-build-proxy.py
           python3 scripts/env/test-rollback-safety.py
+          bash scripts/env/test-import-mdx.sh

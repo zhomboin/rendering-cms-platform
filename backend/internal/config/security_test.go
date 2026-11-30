@@ -53,3 +53,13 @@ func TestDefaultAdminBootstrapOnlyRunsInDevelopment(t *testing.T) {
 		})
 	}
 }
+
+func TestProductionJWTSecret(t *testing.T) {
+	t.Setenv("APP_ENV", "production")
+	for _, secret := range []string{"too-short", "replace-with-32-plus-character-secret", "                               a"} {
+		t.Setenv("JWT_SECRET", secret)
+		if _, err := Load(); err == nil {
+			t.Fatal("expected production to reject invalid secret")
+		}
+	}
+}

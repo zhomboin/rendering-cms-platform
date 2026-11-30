@@ -107,7 +107,7 @@ func CORSMiddleware(frontendOrigins []string) func(http.Handler) http.Handler {
 		}
 	}
 
-	allowedMethods := []string{http.MethodGet, http.MethodPost, http.MethodPatch, http.MethodDelete, http.MethodOptions}
+	allowedMethods := []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions}
 	allowedHeaders := []string{"Content-Type", "Authorization", "X-Requested-With"}
 
 	return func(next http.Handler) http.Handler {
@@ -135,7 +135,11 @@ func CORSMiddleware(frontendOrigins []string) func(http.Handler) http.Handler {
 			}
 
 			w.Header().Set("Access-Control-Allow-Methods", strings.Join(allowedMethods, ", "))
-			if requestedHeaders := allowedRequestedHeaders(r.Header.Get("Access-Control-Request-Headers"), allowedHeaders); requestedHeaders != "" {
+			headers := allowedHeaders
+			if requestMethod == http.MethodPost && isPhotoUploadPath(r.URL.Path, "mcp") {
+				headers = append(headers, "Idempotency-Key")
+			}
+			if requestedHeaders := allowedRequestedHeaders(r.Header.Get("Access-Control-Request-Headers"), headers); requestedHeaders != "" {
 				w.Header().Set("Access-Control-Allow-Headers", requestedHeaders)
 			}
 			w.WriteHeader(http.StatusNoContent)

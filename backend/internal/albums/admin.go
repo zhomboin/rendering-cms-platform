@@ -512,6 +512,13 @@ func (h Handler) writeAdminAlbumByID(w http.ResponseWriter, r *http.Request, alb
 	writeJSON(w, http.StatusOK, mapAdminAlbum(adminAlbumFieldsFromRow(row)))
 }
 
+func adminPhotoURL(value pgtype.Text, unavailable bool) interface{} {
+	if unavailable {
+		return nil
+	}
+	return textValue(value)
+}
+
 func mapAdminPhotos(rows []dbgen.ListAlbumPhotosRow) []map[string]interface{} {
 	items := make([]map[string]interface{}, 0, len(rows))
 	for _, row := range rows {
@@ -524,7 +531,7 @@ func mapAdminPhotos(rows []dbgen.ListAlbumPhotosRow) []map[string]interface{} {
 			"takenAt":     timestamptzValue(row.TakenAt),
 			"position":    row.Position,
 			"createdAt":   row.CreatedAt.Time,
-			"url":         textValue(row.PublicUrl),
+			"url":         adminPhotoURL(row.PublicUrl, row.AssetUnavailable),
 			"filename":    row.Filename,
 			"contentType": row.ContentType,
 			"byteSize":    row.ByteSize,
@@ -543,7 +550,7 @@ func mapAdminPhoto(row dbgen.GetAlbumPhotoByIDRow) map[string]interface{} {
 		"takenAt":     timestamptzValue(row.TakenAt),
 		"position":    row.Position,
 		"createdAt":   row.CreatedAt.Time,
-		"url":         textValue(row.PublicUrl),
+		"url":         adminPhotoURL(row.PublicUrl, row.AssetUnavailable),
 		"filename":    row.Filename,
 		"contentType": row.ContentType,
 		"byteSize":    row.ByteSize,

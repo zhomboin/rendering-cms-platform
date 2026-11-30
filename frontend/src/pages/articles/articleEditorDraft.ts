@@ -1,3 +1,4 @@
+import { getAuthUser } from '../../api/auth-token';
 import type { AdminArticlePayload, ArticleFormData } from '../../api/articles';
 import { normalizeArticleTags } from './articleTags';
 
@@ -46,7 +47,10 @@ type StoredArticleDraft = {
 };
 
 export function getArticleDraftKey(articleId: string | undefined) {
-  return `${ARTICLE_DRAFT_KEY_PREFIX}:${articleId ?? 'new'}`;
+  const owner = getAuthUser()?.userId;
+  return owner
+    ? `${ARTICLE_DRAFT_KEY_PREFIX}:${encodeURIComponent(owner)}:${articleId ?? 'new'}`
+    : null;
 }
 
 function normalizeFormData(values: Partial<ArticleFormData>): ArticleFormData {
@@ -78,7 +82,8 @@ function hasMeaningfulDraft(values: ArticleFormData) {
   );
 }
 
-export function loadArticleDraft(key: string): StoredArticleDraft | null {
+export function loadArticleDraft(key: string | null): StoredArticleDraft | null {
+  if (!key) return null;
   try {
     const raw = window.localStorage.getItem(key);
     if (!raw) return null;
@@ -97,10 +102,11 @@ export function loadArticleDraft(key: string): StoredArticleDraft | null {
 }
 
 export function saveArticleDraft(
-  key: string,
+  key: string | null,
   values: Partial<ArticleFormData>,
   baseVersion?: number,
 ) {
+  if (!key) return;
   try {
     const normalizedValues = normalizeFormData(values);
     if (!hasMeaningfulDraft(normalizedValues)) {
@@ -118,7 +124,8 @@ export function saveArticleDraft(
   }
 }
 
-export function clearArticleDraft(key: string) {
+export function clearArticleDraft(key: string | null) {
+  if (!key) return;
   try {
     window.localStorage.removeItem(key);
   } catch {

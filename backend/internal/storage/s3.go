@@ -28,7 +28,7 @@ func NewS3Client(cfg config.S3Config) (*Client, error) {
 	}
 
 	// BaseEndpoint 指向 S3 兼容服务入口：本地是 MinIO，生产是 Cloudflare R2 S3 API。
-	s3Client := s3.New(s3.Options{
+	options := s3.Options{
 		BaseEndpoint: aws.String(cfg.Endpoint),
 		Region:       region,
 		Credentials: aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
@@ -41,12 +41,18 @@ func NewS3Client(cfg config.S3Config) (*Client, error) {
 		}),
 		// false 时生成 R2 需要的虚拟主机风格 URL；true 时兼容本地 MinIO path-style URL。
 		UsePathStyle: cfg.UsePathStyle,
-	})
+	}
+	presignClient := s3.New(options)
+	apiClient := presignClient
+	if cfg.InternalEndpoint != "" && cfg.InternalEndpoint != cfg.Endpoint {
+		options.BaseEndpoint = aws.String(cfg.InternalEndpoint)
+		apiClient = s3.New(options)
+	}
 
 	return &Client{
 		bucket:    cfg.Bucket,
-		api:       s3Client,
-		presigner: s3.NewPresignClient(s3Client),
+		api:       apiClient,
+		presigner: s3.NewPresignClient(presignClient),
 	}, nil
 }
 

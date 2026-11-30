@@ -1,0 +1,219 @@
+-- name: CreateDraftArticle :one
+insert into articles (
+  slug,
+  article_name,
+  title,
+  summary,
+  body_mdx,
+  tags,
+  featured,
+  featured_rank,
+  featured_at,
+  cover_image_url,
+  author_id
+) values (
+  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
+)
+returning
+  article_id,
+  slug,
+  article_name,
+  title,
+  summary,
+  body_mdx,
+  status,
+  tags,
+  featured,
+  featured_rank,
+  featured_at,
+  cover_image_url,
+  published_at,
+  author_id,
+  created_at,
+  updated_at,
+  version,
+  search_vector;
+
+-- name: UpdateDraftArticle :one
+update articles
+set
+  slug = $2,
+  article_name = $3,
+  title = $4,
+  summary = $5,
+  body_mdx = $6,
+  tags = $7,
+  featured = $8,
+  featured_rank = $9,
+  featured_at = $10,
+  cover_image_url = $11,
+  updated_at = now()
+where article_id = $1
+  and status = 'draft'
+  and version = coalesce(sqlc.narg('expected_version')::integer, version)
+returning
+  article_id,
+  slug,
+  article_name,
+  title,
+  summary,
+  body_mdx,
+  status,
+  tags,
+  featured,
+  featured_rank,
+  featured_at,
+  cover_image_url,
+  published_at,
+  author_id,
+  created_at,
+  updated_at,
+  version,
+  search_vector;
+
+-- name: UpdatePrivateArticle :one
+update articles
+set
+  slug = $2,
+  article_name = $3,
+  title = $4,
+  summary = $5,
+  body_mdx = $6,
+  tags = $7,
+  featured = $8,
+  featured_rank = $9,
+  featured_at = $10,
+  cover_image_url = $11,
+  updated_at = now()
+where article_id = $1
+  and status = 'private'
+  and version = coalesce(sqlc.narg('expected_version')::integer, version)
+returning
+  article_id,
+  slug,
+  article_name,
+  title,
+  summary,
+  body_mdx,
+  status,
+  tags,
+  featured,
+  featured_rank,
+  featured_at,
+  cover_image_url,
+  published_at,
+  author_id,
+  created_at,
+  updated_at,
+  version,
+  search_vector;
+
+-- name: PublishArticle :one
+update articles
+set
+  status = 'published',
+  published_at = now(),
+  updated_at = now()
+where article_id = $1
+  and status = 'draft'
+  and version = coalesce(sqlc.narg('expected_version')::integer, version)
+returning
+  article_id,
+  slug,
+  article_name,
+  title,
+  summary,
+  body_mdx,
+  status,
+  tags,
+  featured,
+  featured_rank,
+  featured_at,
+  cover_image_url,
+  published_at,
+  author_id,
+  created_at,
+  updated_at,
+  version,
+  search_vector;
+
+-- name: MarkArticlePrivate :one
+update articles
+set
+  status = 'private',
+  updated_at = now()
+where article_id = $1
+  and status = 'draft'
+returning
+  article_id,
+  slug,
+  article_name,
+  title,
+  summary,
+  body_mdx,
+  status,
+  tags,
+  featured,
+  featured_rank,
+  featured_at,
+  cover_image_url,
+  published_at,
+  author_id,
+  created_at,
+  updated_at,
+  version,
+  search_vector;
+
+-- name: RestoreArticleToDraft :one
+update articles
+set
+  status = 'draft',
+  updated_at = now()
+where article_id = $1
+  and status = 'private'
+returning
+  article_id,
+  slug,
+  article_name,
+  title,
+  summary,
+  body_mdx,
+  status,
+  tags,
+  featured,
+  featured_rank,
+  featured_at,
+  cover_image_url,
+  published_at,
+  author_id,
+  created_at,
+  updated_at,
+  version,
+  search_vector;
+
+-- name: UnpublishArticle :one
+update articles
+set
+  status = 'draft',
+  updated_at = now()
+where article_id = $1
+  and status = 'published'
+returning
+  article_id,
+  slug,
+  article_name,
+  title,
+  summary,
+  body_mdx,
+  status,
+  tags,
+  featured,
+  featured_rank,
+  featured_at,
+  cover_image_url,
+  published_at,
+  author_id,
+  created_at,
+  updated_at,
+  version,
+  search_vector;

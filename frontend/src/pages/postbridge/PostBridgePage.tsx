@@ -6,7 +6,7 @@ import { useRef } from 'react';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import { listAdminArticles } from '../../api/articles';
 import { getAuthUser } from '../../api/auth';
-import { ApiRequestError } from '../../api/client';
+import { ApiRequestError } from '../../api/errors';
 import { getPostBridgeConnection, listPostBridgeAttempts } from '../../api/postbridge';
 import type { PostBridgeAttempt } from '../../api/postbridge';
 import {

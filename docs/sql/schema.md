@@ -33,7 +33,7 @@ PostgreSQL 是 CMS 唯一的运行时数据源。文章、统计、文件元数�
 - `album_view_daily`：相册当日访问量聚合表，以 `album_id` 和 `view_date` 作为联合主键。
 - `assets`：上传文件元数据表，保存文件名、内容类型、字节数、对象存储 key、可选公开地址、创建人、创建时间、生命周期状态、软删除时间，以及图片类资产的像素宽高 `width`、`height`（由服务端从图片字节提取，非图片为空）。
 - `download_events`：文件下载审计表，记录资产、访问端哈希、User-Agent 和发生时间。
-- `photo_albums`：相册主表，保存 slug（`^[a-z0-9]+(-[a-z0-9]+)*$`，全站唯一，发布后不可改）、中英文标题与导语、状态、标签、封面照片引用 `cover_photo_id`（可空，缺省取第一张照片）、发布时间（首次发布写入并保持稳定）、创建人与时间戳。
+- `photo_albums`：相册主表，保存 slug（`^[a-z0-9]+(-[a-z0-9]+)*$`，全站唯一，发布后不可改）、中英文标题与导语、状态、标签、封面照片引用 `cover_photo_id`（可空，缺省取第一张有效照片）、发布时间（首次发布写入并保持稳定）、创建人与时间戳。
 - `album_photos`：相册照片表，保存照片 `alt`（必填）、可选说明 `caption`、服务端提取的像素宽高、可选拍摄时间 `taken_at`、相册内顺序 `position`（新照片追加到末尾），并引用 `assets` 保存文件元数据。
 
 - `album_object_cleanup`：持久清理队列，记录对象 key、下次执行时间、尝试次数和租约。
@@ -129,10 +129,10 @@ PostgreSQL 是 CMS 唯一的运行时数据源。文章、统计、文件元数�
 ## 相册规则
 
 - 公开接口只返回 `published` 相册，公开读取 SQL 一律带 `status = 'published'` 过滤；未发布或已下架相册的公开访问返回 `404`。
-- 状态流转只有 `draft -> published`（发布）与 `published -> draft`（下架），SQL 在 `where` 中校验前置状态；发布要求相册至少有一张照片。
+- 状态流转只有 `draft -> published`（发布）与 `published -> draft`（下架），SQL 在 `where` 中校验前置状态；发布要求相册至少有一张资源有效且未删除的照片。
 - `photo_albums.published_at` 首次发布写入并保持稳定（`coalesce(published_at, now())`），下架与重新发布不修改，保证相册列表按 `published_at` 倒序的顺序稳定。
-- 相册照片总数 `photoCount` 不落库，由查询按 `album_photos` 实时计算，永远与照片表一致。
-- 封面解析规则：优先 `cover_photo_id` 指定的照片，未指定或被删除时回退相册内第一张照片（`position` 升序）；被删除的照片如果正是封面，删除接口同步清空封面引用。
+- 相册照片数 `photoCount` 由查询实时计算。公开接口只统计关联资源为 `active` 且 `deleted_at` 为空的照片；后台和 MCP 统计全部照片记录以便维护。
+- 封面解析规则：优先 `cover_photo_id` 指定的照片，未指定或资源失效时回退相册内第一张有效照片（`position` 升序）；被删除的照片如果正是封面，删除接口同步清空封面引用。
 - 照片上传为后端代理链路：写入对象存储前完成魔数校验（仅 PNG / JPEG / WebP）、像素宽高提取与 EXIF 剥离（含 GPS），`assets.width` / `height` 保存权威尺寸。
 - 照片对象 key 含 UUID，内容不可变。数据库提交资源和照片时一并撤销上传清理意图，删除记录时一并登记清理任务。清理只处理没有照片引用的对象，失败自动重试。
 - 相册首次发布后更新查询使用稳定的 `published_at` 判定该相册曾发布，禁止修改其 slug。相册和位次的联合唯一约束在事务提交时检查。迁移 `000018_album_write_consistency` 整理位次并创建清理队列。生产迁移前备份 PostgreSQL，回退前停止写入并确认清理队列为空。

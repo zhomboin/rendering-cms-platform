@@ -33,8 +33,8 @@ AI 客户端连接 `/api/v1/mcp`，选择 Streamable HTTP。服务使用官方 G
 | `create_album` | 使用 `requestKey`、`slug`、`title`、`description` 创建草稿，可传英文标题、英文导语和标签。同键同内容重试返回相同相册 ID。 |
 | `list_albums`、`get_album` | 分别授予列出可见相册摘要、按 `albumId` 读取相册详情的权限。 |
 | `update_album` | 按 `albumId` 替换完整基本信息。首次发布后 slug 固定。 |
-| `publish_album`、`unpublish_album` | 分别授予发布和下架权。发布时相册至少有一张照片。 |
-| `list_album_photos` | 按 `albumId` 分页获取照片 ID、顺序、说明、尺寸和图片地址。两个列表均可传 `offset` 和 `limit`，从 0 开始，默认每次 24 条，最多 100 条。 |
+| `publish_album`、`unpublish_album` | 分别授予发布和下架权。发布时相册至少有一张资源有效且未删除的照片。 |
+| `list_album_photos` | 按 `albumId` 分页获取照片 ID、顺序、说明、尺寸和图片地址。资源归档或软删除后仍返回照片 ID，图片地址为空字符串。两个列表均可传 `offset` 和 `limit`，从 0 开始，默认每次 24 条，最多 100 条。 |
 | `upload_album_photo` | 必填 `albumId` 和 `requestKey`。1 MiB 内可直接提交 `dataBase64`、必填替代文本 `alt` 及可选 `filename`、`caption`、`takenAt`。省略图片数据可取得同源文件上传地址。 |
 | `update_album_photo` | 按 `albumId`、`photoId` 替换 `alt`、`caption` 和 `takenAt`。后两项省略时清空。 |
 | `reorder_album_photos` | 提交相册 ID 和完整的 `photoIds` 顺序，每张照片恰好出现一次。 |
@@ -42,6 +42,8 @@ AI 客户端连接 `/api/v1/mcp`，选择 Streamable HTTP。服务使用官方 G
 | `delete_album_photo` | 按相册 ID 和照片 ID 删除照片，并按相册清理规则回收图片。 |
 
 文件入口为 `POST /api/v1/mcp/albums/{albumId}/photos`。客户端使用同一 Bearer 令牌，将请求键放入 `Idempotency-Key` 请求头，表单使用 multipart 的 `file`、`alt`，可选 `caption`、`takenAt`。每张图片最多 50 MiB，支持 JPEG、PNG、WebP。两种上传方式共用请求键、格式校验、元数据清理和持久化规则。同一连接、同相册、同键重试只关联一张照片；内容变化返回冲突。工具返回上传地址时尚未写入图片，收到含 `photoId` 的回执才表示上传完成。详见 [相册图片规则](photos.md#图片内容与隐私规则)。
+
+浏览器跨域上传时，页面来源必须列入 `FRONTEND_ORIGINS`，并与 MCP 设置中的服务或后台来源相符。该上传入口的预检允许 `Idempotency-Key`。
 
 ## 授权边界
 

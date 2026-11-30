@@ -88,6 +88,32 @@ func TestCORSMiddlewareRejectsUnlistedRequestHeaders(t *testing.T) {
 	}
 }
 
+func TestPhotoCORSPreflight(t *testing.T) {
+	const trusted = "https://admin.example.test"
+	router := NewRouter(WithFrontendOrigin(trusted))
+	for _, tc := range []struct {
+		method, path, origin string
+		wantMethod, wantKey  bool
+	}{
+		{http.MethodPut, "/api/v1/admin/albums/a/photos/order", trusted, true, false},
+		{http.MethodPost, "/api/v1/mcp/albums/a/photos", trusted, true, true},
+		{http.MethodPost, "/api/v1/admin/albums/a/photos", trusted, true, false},
+		{http.MethodPost, "/api/v1/mcp/albums/a/photos", "https://unknown.example.test", false, false},
+	} {
+		req := httptest.NewRequest(http.MethodOptions, tc.path, nil)
+		req.Header.Set("Origin", tc.origin)
+		req.Header.Set("Access-Control-Request-Method", tc.method)
+		req.Header.Set("Access-Control-Request-Headers", "authorization,idempotency-key")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		methods := rec.Header().Get("Access-Control-Allow-Methods")
+		headers := rec.Header().Get("Access-Control-Allow-Headers")
+		if strings.Contains(methods, tc.method) != tc.wantMethod || strings.Contains(headers, "idempotency-key") != tc.wantKey {
+			t.Errorf("%s %s origin %s: methods=%q headers=%q", tc.method, tc.path, tc.origin, methods, headers)
+		}
+	}
+}
+
 func TestRequestLogMiddlewareLogsClientIPHashInsteadOfRawIP(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))

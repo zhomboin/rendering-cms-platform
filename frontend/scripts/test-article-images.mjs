@@ -64,9 +64,10 @@ const albums = ['a', 'b', 'empty'].map((id) => ({
 async function setup(t, options = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
   t.after(() => context.close());
-  await context.addInitScript(() =>
-    localStorage.setItem('rendering-cms-token', 'article-images-test'),
-  );
+  await context.addInitScript(() => {
+    localStorage.setItem('rendering-cms-token', 'article-images-test');
+    localStorage.setItem('rendering-cms-user', JSON.stringify({ userId: 'writer' }));
+  });
   const requests = [],
     unexpected = [],
     errors = [];
@@ -469,7 +470,8 @@ test('正文首尾和中间光标插图保留前后文字，插图同步本地�
     assert.equal(
       await page.evaluate(
         () =>
-          JSON.parse(localStorage.getItem('rendering-cms-article-editor-draft:one')).values.bodyMdx,
+          JSON.parse(localStorage.getItem('rendering-cms-article-editor-draft:writer:one')).values
+            .bodyMdx,
       ),
       expected,
     );
@@ -727,7 +729,11 @@ test('编辑字段从当前正文选择封面，也接受手动 URL', async (t) 
 test('从图库单选封面，取消保留原值，确认后随草稿保存', async (t) => {
   const { page, editor, requests } = await setup(t, {
     allowSave: true,
-    assets: [asset('first-cover'), asset('second-cover'), asset('private-cover', { publicUrl: null })],
+    assets: [
+      asset('first-cover'),
+      asset('second-cover'),
+      asset('private-cover', { publicUrl: null }),
+    ],
   });
   const cover = page.getByRole('combobox', { name: '封面图片 URL', exact: true });
   const picker = page.getByRole('button', { name: '从图库选择', exact: true });
@@ -754,7 +760,10 @@ test('从图库单选封面，取消保留原值，确认后随草稿保存', as
   assert.equal(await editor.inputValue(), originalBody);
   await page.getByRole('button', { name: '保存草稿', exact: true }).click();
   await page.getByText('草稿已保存', { exact: true }).waitFor();
-  assert.equal(requests.find(({ method }) => method === 'PATCH').body.coverImageUrl, imageUrl + 'second-cover.png');
+  assert.equal(
+    requests.find(({ method }) => method === 'PATCH').body.coverImageUrl,
+    imageUrl + 'second-cover.png',
+  );
 });
 
 test('MDX 正文图片选为封面时解码 URL 中的 &amp;', async (t) => {
@@ -791,7 +800,7 @@ test('编辑字段在新建文章时规范化并筛选已有标签', async (t) =
   assert.equal(await option('go').count(), 0);
   await option('react-dom').click();
   const draft = await page.evaluate(() =>
-    JSON.parse(localStorage.getItem('rendering-cms-article-editor-draft:new')),
+    JSON.parse(localStorage.getItem('rendering-cms-article-editor-draft:writer:new')),
   );
   assert.deepEqual(draft.values.tags, ['react-dom']);
 });
@@ -815,4 +824,52 @@ test('新建标签时立即转换，保存时合并重复标签并保留中文',
     'cafe-tools',
     '数据库-入门',
   ]);
+});
+
+test('新文章只恢复当前账号的本地草稿', async (t) => {
+  const { page } = await setup(t, { route: 'new' });
+  const title = page.getByPlaceholder('输入文章标题');
+  await page.evaluate(() => {
+    for (const key of [
+      'rendering-cms-article-editor-draft:new',
+      'rendering-cms-article-editor-draft:someone-else:new',
+    ]) {
+      localStorage.setItem(key, JSON.stringify({ values: { title: '其他草稿' } }));
+    }
+  });
+  await page.reload({ waitUntil: 'networkidle' });
+  assert.equal(await title.inputValue(), '');
+  await title.fill('本人草稿');
+  await page.reload({ waitUntil: 'networkidle' });
+  assert.equal(await title.inputValue(), '本人草稿');
+});
+
+test('从修订抽屉载入长正文后等待用户保存', async (t) => {
+  const { page, editor, requests } = await setup(t);
+  const revision = {
+    articleId: 'one',
+    version: 1,
+    title: '测试修订',
+    status: 'draft',
+    articleName: 'one',
+    updatedAt: '2026-01-01T00:00:00Z',
+    bodyMdx: '长正文\n'.repeat(5100),
+  };
+  await page.route('**/admin/articles/one/revisions', (route) =>
+    route.fulfill({ json: [revision] }),
+  );
+  await page.route('**/admin/articles/one/revisions/1', (route) =>
+    route.fulfill({ json: revision }),
+  );
+  await page.getByRole('button', { name: '历史版本' }).click();
+  await page.getByRole('row').filter({ hasText: '测试修订' }).click();
+  await page.getByText('正文较长，已省略逐行对比。仍可载入此版本。').waitFor();
+  await page.getByRole('button', { name: '恢复此版本' }).click();
+  await page.getByRole('button', { name: '载入版本' }).click();
+  await page.getByText('已载入历史版本内容，确认后保存草稿').waitFor();
+  assert.equal(await editor.inputValue(), revision.bodyMdx);
+  assert.equal(
+    requests.some((req) => req.method === 'PATCH'),
+    false,
+  );
 });

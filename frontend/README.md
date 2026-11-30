@@ -27,6 +27,7 @@ frontend/
       assets/
       auth/
       dashboard/
+      mcp/
       postbridge/
     routes/                   # 路由集中声明
     markdown/                 # 受控 Markdown 解析与共同契约
@@ -47,6 +48,7 @@ frontend/
 - `/admin/articles/new`：新增文章。
 - `/admin/articles/:id/edit`：编辑文章。
 - `/admin/articles/:id/read`：登录后阅读文章。
+- `/admin/mcp`：管理员维护 AI 连接、授权范围和操作记录。
 - `/admin/postbridge`：管理员连接 PostBridge 并查看分发。
 - `/admin/assets`：资源管理。
 - `/admin/albums`：相册管理。
@@ -54,7 +56,7 @@ frontend/
 - `/admin/albums/:id/edit`：相册基本信息与发布状态。
 - `/admin/albums/:id/photos`：图片管理（上传进度、预览、URL 展示与复制、排序、封面、编辑与删除）。
 
-后台管理页面使用 `src/layouts/AdminLayout.tsx` 作为统一壳层；文章阅读页独立为全屏布局，并自行检查登录态。访问 `/admin` 及其子路由时，如果本地没有登录 token，会跳转到 `/admin/login`；登录成功后回到原目标后台页面。
+后台管理页面使用 `src/layouts/AdminLayout.tsx` 作为统一壳层；全屏文章阅读页与壳层内的页面共用登录检查。退出或切换账号时，各标签页更新登录态并隔离查询缓存。访问 `/admin` 及其子路由时，如果本地没有登录 token，会跳转到 `/admin/login`；登录成功后回到原目标后台页面。
 
 ## API 配置
 
@@ -64,6 +66,7 @@ API client 位于 `src/api/client.ts`，使用 axios 实例统一封装请求。
 - `articles.ts`：后台文章管理。
 - `analytics.ts`：后台统计。
 - `dashboard.ts`：首页只读汇总。
+- `mcp.ts`：MCP 服务设置、连接授权和活动记录。
 - `postbridge.ts`：PostBridge 连接与分发。
 - `assets.ts`：后台资源列表、预签名上传和下载。
 - `albums.ts`：相册管理与照片后端代理上传。
@@ -85,7 +88,7 @@ http://127.0.0.1:8080/api/v1
 HTTP 请求规则：
 
 - axios 请求拦截器会从本地登录 token 自动设置 `Authorization: Bearer <token>`。
-- axios 响应拦截器遇到 `401` 时尝试刷新会话，同一轮并发请求共用刷新结果。刷新成功重试原请求，失败则清理本地令牌并在后台导航至登录页。
+- 已登录会话的后台请求遇到 `401` 时尝试续期，同一刷新令牌的并发请求共用结果。仅在原会话内重试或退出，登录和验证码接口直接显示服务端错误。
 - 资源预签名上传使用独立的 axios PUT 请求，不携带后台登录凭据。
 - 相册图片使用带后台鉴权的 FormData 代理上传，清除 JSON 默认 Content-Type，由浏览器生成 multipart boundary。
 

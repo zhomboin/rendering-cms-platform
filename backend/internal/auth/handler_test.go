@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"rendering-cms-platform/backend/internal/database/dbgen"
@@ -89,13 +90,13 @@ func TestLoginHandlerReturnsRefreshToken(t *testing.T) {
 
 func TestRefreshHandlerIssuesNewTokenPair(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
-	pair, err := IssueTokenPairWithClock("secret-32-characters-minimum-value", "user-1", "admin", func() time.Time {
+	pair, err := IssueTokenPairWithClock(testMFASecret, testMFAUserID, "admin", func() time.Time {
 		return now
 	})
 	if err != nil {
 		t.Fatalf("IssueTokenPairWithClock() returned error: %v", err)
 	}
-	handler := NewRefreshHandlerWithClock("secret-32-characters-minimum-value", func() time.Time {
+	handler := newRefreshHandler(testMFASecret, refreshUserStub{role: "admin"}, func() time.Time {
 		return now.Add(time.Hour)
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh", strings.NewReader(`{
@@ -119,7 +120,7 @@ func TestRefreshHandlerIssuesNewTokenPair(t *testing.T) {
 	if err != nil {
 		t.Fatalf("access token invalid: %v", err)
 	}
-	if claims.UserID != "user-1" || claims.Role != "admin" {
+	if claims.UserID != testMFAUserID || claims.Role != "admin" {
 		t.Fatalf("claims = %#v, want refreshed original user", claims)
 	}
 }
@@ -129,7 +130,7 @@ func TestRefreshHandlerRejectsAccessToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("IssueTokenPair() returned error: %v", err)
 	}
-	handler := NewRefreshHandler("secret-32-characters-minimum-value")
+	handler := NewRefreshHandler(testMFASecret, nil)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh", strings.NewReader(`{
 		"refreshToken": "`+pair.Token+`"
 	}`))
@@ -139,6 +140,40 @@ func TestRefreshHandlerRejectsAccessToken(t *testing.T) {
 
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status code = %d, want %d", rec.Code, http.StatusUnauthorized)
+	}
+}
+
+type refreshUserStub struct {
+	role dbgen.UserRole
+	err  error
+}
+
+func (s refreshUserStub) GetUserByID(_ context.Context, id pgtype.UUID) (dbgen.GetUserByIDRow, error) {
+	return dbgen.GetUserByIDRow{UserID: id, Role: s.role}, s.err
+}
+
+func TestRefreshRejectsChangedOrUnavailableAccount(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		users  refreshUserStub
+		status int
+	}{
+		{"删除账号", refreshUserStub{err: pgx.ErrNoRows}, http.StatusUnauthorized},
+		{"权限变更", refreshUserStub{role: "editor"}, http.StatusForbidden},
+		{"查询失败", refreshUserStub{err: errBoom}, http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pair, err := IssueTokenPair(testMFASecret, testMFAUserID, "admin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/refresh", strings.NewReader(`{"refreshToken":"`+pair.RefreshToken+`"}`))
+			rec := httptest.NewRecorder()
+			NewRefreshHandler(testMFASecret, tc.users).ServeHTTP(rec, req)
+			if rec.Code != tc.status || strings.Contains(rec.Body.String(), `"refreshToken":`) {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+		})
 	}
 }
 

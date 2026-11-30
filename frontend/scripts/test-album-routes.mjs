@@ -256,7 +256,7 @@ test('无 URL 说明原因，复制被拒绝时提示手动复制', async (t) =>
     value: { writeText: () => Promise.reject(new Error('denied')) }, configurable: true,
   }));
   await page.goto(`${origin}/admin/albums/${albumId}/photos`, { waitUntil: 'networkidle' });
-  await page.getByText('暂无图片 URL，请检查公开访问地址配置', { exact: true }).waitFor();
+  await page.getByText('暂无公开图片地址', { exact: true }).waitFor();
   assert.equal(await page.getByRole('button', { name: '复制无链接图片的图片 URL', exact: true }).count(), 0);
   await page.getByRole('button', { name: '复制有链接图片的图片 URL', exact: true }).click();
   await page.getByText('复制失败，请选中图片 URL 手动复制', { exact: true }).waitFor();

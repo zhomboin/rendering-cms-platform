@@ -21,12 +21,12 @@ select
   coalesce(cover.height, first_photo.height, 0)::int as cover_height
 from photo_albums a
 left join album_photos cover_photo on cover_photo.photo_id = a.cover_photo_id
-left join assets cover on cover.asset_id = cover_photo.asset_id
+left join assets cover on cover.asset_id = cover_photo.asset_id and cover.status = 'active' and cover.deleted_at is null
 left join lateral (
   select ast.public_url, ast.width, ast.height
   from album_photos ap
   join assets ast on ast.asset_id = ap.asset_id
-  where ap.album_id = a.album_id
+  where ap.album_id = a.album_id and ast.status = 'active' and ast.deleted_at is null
   order by ap.position asc, ap.created_at asc
   limit 1
 ) first_photo on true
@@ -53,12 +53,12 @@ select
   coalesce(cover.height, first_photo.height, 0)::int as cover_height
 from photo_albums a
 left join album_photos cover_photo on cover_photo.photo_id = a.cover_photo_id
-left join assets cover on cover.asset_id = cover_photo.asset_id
+left join assets cover on cover.asset_id = cover_photo.asset_id and cover.status = 'active' and cover.deleted_at is null
 left join lateral (
   select ast.public_url, ast.width, ast.height
   from album_photos ap
   join assets ast on ast.asset_id = ap.asset_id
-  where ap.album_id = a.album_id
+  where ap.album_id = a.album_id and ast.status = 'active' and ast.deleted_at is null
   order by ap.position asc, ap.created_at asc
   limit 1
 ) first_photo on true
@@ -126,8 +126,8 @@ where album_id = $1;
 
 -- name: CountAlbumPhotosByID :one
 select count(*)::int as total
-from album_photos
-where album_id = $1;
+from album_photos p join assets ast on ast.asset_id = p.asset_id
+where p.album_id = $1 and ast.status = 'active' and ast.deleted_at is null;
 
 -- 相册照片管理。
 
@@ -144,6 +144,7 @@ select
   p.position,
   p.created_at,
   ast.public_url,
+  (ast.status <> 'active' or ast.deleted_at is not null)::boolean as asset_unavailable,
   ast.filename,
   ast.content_type,
   ast.byte_size
@@ -165,6 +166,7 @@ select
   p.position,
   p.created_at,
   ast.public_url,
+  (ast.status <> 'active' or ast.deleted_at is not null)::boolean as asset_unavailable,
   ast.storage_key,
   ast.filename,
   ast.content_type,

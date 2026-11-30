@@ -38,9 +38,9 @@ func TestEnsureDevAdminUpsertsAdminWithHashedPassword(t *testing.T) {
 
 	err := EnsureDevAdmin(context.Background(), exec, DevAdminConfig{
 		Enabled:  true,
-		Email:    " Admin@Rendering.Me ",
+		Email:    " Admin@Example.Invalid ",
 		Name:     " Dev Admin ",
-		Password: "rendering_dev_password",
+		Password: "synthetic-local-test-password",
 	})
 	if err != nil {
 		t.Fatalf("EnsureDevAdmin() returned error: %v", err)
@@ -52,14 +52,14 @@ func TestEnsureDevAdminUpsertsAdminWithHashedPassword(t *testing.T) {
 	if !strings.Contains(exec.query, "on conflict (email) do update") {
 		t.Fatalf("query = %q, want upsert by email", exec.query)
 	}
-	if exec.args[0] != "admin@rendering.me" {
+	if exec.args[0] != "admin@example.invalid" {
 		t.Fatalf("email arg = %#v, want normalized email", exec.args[0])
 	}
 	if exec.args[1] != "Dev Admin" {
 		t.Fatalf("name arg = %#v, want trimmed name", exec.args[1])
 	}
 	hash, ok := exec.args[2].(string)
-	if !ok || !VerifyPassword(hash, "rendering_dev_password") {
+	if !ok || !VerifyPassword(hash, "synthetic-local-test-password") {
 		t.Fatalf("password hash arg should verify configured password")
 	}
 }
@@ -69,7 +69,7 @@ func TestEnsureDevAdminRejectsMissingRequiredFields(t *testing.T) {
 
 	err := EnsureDevAdmin(context.Background(), exec, DevAdminConfig{
 		Enabled: true,
-		Email:   "admin@rendering.me",
+		Email:   "admin@example.invalid",
 		Name:    "Dev Admin",
 	})
 	if err == nil {

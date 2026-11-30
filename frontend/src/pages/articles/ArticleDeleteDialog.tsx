@@ -2,7 +2,7 @@ import { useState, type KeyboardEvent } from 'react';
 import { Alert, App, Modal } from 'antd';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { deleteAdminArticle, type AdminArticleRecord } from '../../api/articles';
-import { ApiRequestError } from '../../api/client';
+import { ApiRequestError } from '../../api/errors';
 import { clearArticleDraft, getArticleDraftKey } from './articleEditorDraft';
 
 export type DeleteTarget = { articleId: string; title: string; version: number };
@@ -18,8 +18,9 @@ export function ArticleDeleteDialog({
   const { message } = App.useApp();
   const queryClient = useQueryClient();
 
+  const draftKey = getArticleDraftKey(target.articleId);
   function removeFromCache() {
-    clearArticleDraft(getArticleDraftKey(target.articleId));
+    clearArticleDraft(draftKey);
     queryClient.removeQueries({ queryKey: ['article-revisions', target.articleId] });
     queryClient.removeQueries({ queryKey: ['article-revision', target.articleId] });
     queryClient.setQueryData<AdminArticleRecord[]>(['admin-articles'], (rows) =>

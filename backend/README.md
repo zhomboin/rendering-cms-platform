@@ -54,7 +54,7 @@ backend/
 
 ```bash
 cd /home/ubuntu/workspace/rendering-cms-platform
-test -f .env || cp scripts/env/dev.env.example .env
+python3 scripts/env/init-dev-env.py
 ```
 
 当前基础配置项：
@@ -64,7 +64,8 @@ test -f .env || cp scripts/env/dev.env.example .env
 - `JWT_SECRET`：JWT 密钥，必填。
 - `FRONTEND_ORIGIN`：兼容旧配置的单个前端地址，默认 `http://127.0.0.1:5173`。
 - `FRONTEND_ORIGINS`：CORS 白名单，多个前端地址使用英文逗号分隔，例如 `http://127.0.0.1:3000,http://127.0.0.1:5173`。
-- `S3_ENDPOINT`：S3 兼容服务 endpoint。
+- `S3_ENDPOINT` 填写浏览器可访问的对象存储签名接口地址。
+- `S3_INTERNAL_ENDPOINT` 可选，用于后端代理上传和清理对象。留空时也使用 `S3_ENDPOINT`。
 - `S3_REGION`：S3 区域，默认 `us-east-1`。
 - `S3_BUCKET`：对象存储 bucket。
 - `S3_ACCESS_KEY_ID`：对象存储访问 key。

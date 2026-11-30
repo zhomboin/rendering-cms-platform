@@ -140,7 +140,7 @@ func NewRouter(options ...RouterOption) http.Handler {
 	router.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			limit := config.RequestBodyLimit
-			if defaultBodyLimit && isPhotoUploadRequest(r) {
+			if defaultBodyLimit && r.Method == http.MethodPost && (isPhotoUploadPath(r.URL.Path, "admin") || isPhotoUploadPath(r.URL.Path, "mcp")) {
 				limit = uploadpolicy.PhotoRequestBytes
 			}
 			RequestSizeLimitMiddleware(limit)(next).ServeHTTP(w, r)
@@ -252,10 +252,8 @@ func registerLimitedPublicRoutes(router chi.Router, config RouterConfig) {
 	}
 }
 
-func isPhotoUploadRequest(r *http.Request) bool {
-	if r.Method != http.MethodPost {
-		return false
-	}
-	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
-	return len(parts) == 6 && parts[0] == "api" && parts[1] == "v1" && (parts[2] == "admin" || parts[2] == "mcp") && parts[3] == "albums" && parts[4] != "" && parts[5] == "photos"
+func isPhotoUploadPath(path, group string) bool {
+	album, ok := strings.CutPrefix(path, "/api/v1/"+group+"/albums/")
+	id, action, found := strings.Cut(album, "/")
+	return ok && found && id != "" && action == "photos"
 }

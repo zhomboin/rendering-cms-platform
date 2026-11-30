@@ -200,15 +200,14 @@ fi
 
 if [ -n "$BACKUP_FILE" ]; then
   if [[ "$BACKUP_FILE" == *.gz ]]; then
-    gzip -t "$BACKUP_FILE" || {
-      log "错误：备份 gzip 校验失败，已中止。"
+    if ! bytes=$(gzip -dc -- "$BACKUP_FILE" | wc -c) || [[ "$bytes" -eq 0 ]]; then
+      log "错误：压缩备份损坏或解压后为空，已中止。"
       exit 1
-    }
-  fi
-  [ -s "$BACKUP_FILE" ] || {
-    log "错误：备份文件为空，已中止。"
+    fi
+  elif [[ ! -s "$BACKUP_FILE" || ! -r "$BACKUP_FILE" ]]; then
+    log "错误：SQL 备份为空或不可读，已中止。"
     exit 1
-  }
+  fi
 
   log "停止 backend，避免恢复期间继续写入……"
   compose stop backend
