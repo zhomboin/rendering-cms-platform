@@ -42,6 +42,7 @@ import {
   getArticleDraftKey,
   loadArticleDraft,
   saveArticleDraft,
+  type StoredArticleDraft,
   clearArticleDraft,
 } from './articleEditorDraft';
 import { ArticleRevisionDrawer } from './ArticleRevisionDrawer';
@@ -74,6 +75,9 @@ export default function ArticleEditorPage() {
   const [restoredDraftAt, setRestoredDraftAt] = useState<string | null>(null);
   const [revisionDrawerOpen, setRevisionDrawerOpen] = useState(false);
   const isEdit = Boolean(id);
+  const pendingDraft = useRef<{ articleId?: string; draft: StoredArticleDraft | null } | null>(
+    null,
+  );
   const draftKey = useMemo(() => getArticleDraftKey(id), [id]);
 
   const articlesQuery = useQuery({
@@ -100,9 +104,10 @@ export default function ArticleEditorPage() {
   useEffect(() => {
     setRestoredDraftAt(null);
     setImageModalOpen(false);
+    if (pendingDraft.current && pendingDraft.current.articleId !== id) pendingDraft.current = null;
+    const draft = pendingDraft.current ? pendingDraft.current.draft : loadArticleDraft(draftKey);
     if (!isEdit) {
       setBaseVersion(undefined);
-      const draft = loadArticleDraft(draftKey);
       form.setFieldsValue(draft?.values ?? initialFormData);
       if (draft) setRestoredDraftAt(draft.updatedAt);
       return;
@@ -120,7 +125,6 @@ export default function ArticleEditorPage() {
         featuredAt: currentArticle.featuredAt ?? null,
         coverImageUrl: currentArticle.coverImageUrl ?? '',
       };
-      const draft = loadArticleDraft(draftKey);
       setBaseVersion(draft?.baseVersion ?? currentArticle.version);
       form.setFieldsValue({
         ...articleValues,
@@ -129,10 +133,11 @@ export default function ArticleEditorPage() {
       });
       if (draft) setRestoredDraftAt(draft.updatedAt);
     }
-  }, [currentArticle, draftKey, form, isEdit]);
+  }, [currentArticle, draftKey, form, id, isEdit]);
 
-  const rememberDraft = (values: Partial<ArticleFormData>) =>
-    saveArticleDraft(draftKey, values, baseVersion);
+  const rememberDraft = (values: Partial<ArticleFormData>, version = baseVersion) => {
+    pendingDraft.current = { articleId: id, draft: saveArticleDraft(draftKey, values, version) };
+  };
   const hasVersionConflict =
     baseVersion !== undefined &&
     currentArticle?.version !== undefined &&
@@ -146,6 +151,7 @@ export default function ArticleEditorPage() {
       return createAdminArticle(toPayload(values));
     },
     onSuccess: async (article) => {
+      pendingDraft.current = null;
       clearArticleDraft(draftKey);
       message.success(article.status === 'private' ? '私有文章已保存' : '草稿已保存');
       await queryClient.invalidateQueries({ queryKey: ['admin-articles'] });
@@ -167,6 +173,7 @@ export default function ArticleEditorPage() {
       return publishAdminArticle(saved.articleId, saved.version);
     },
     onSuccess: async () => {
+      pendingDraft.current = null;
       clearArticleDraft(draftKey);
       message.success('文章已发布');
       setPublishModalOpen(false);
@@ -447,7 +454,7 @@ export default function ArticleEditorPage() {
               </Button>
               <Button
                 onClick={() => {
-                  saveArticleDraft(draftKey, form.getFieldsValue(), currentArticle.version);
+                  rememberDraft(form.getFieldsValue(), currentArticle.version);
                   setBaseVersion(currentArticle.version);
                 }}
               >

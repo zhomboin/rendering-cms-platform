@@ -40,7 +40,7 @@ export function toPayload(values: ArticleFormData): AdminArticlePayload {
   };
 }
 
-type StoredArticleDraft = {
+export type StoredArticleDraft = {
   baseVersion?: number;
   values: ArticleFormData;
   updatedAt: string;
@@ -106,22 +106,19 @@ export function saveArticleDraft(
   values: Partial<ArticleFormData>,
   baseVersion?: number,
 ) {
-  if (!key) return;
-  try {
-    const normalizedValues = normalizeFormData(values);
-    if (!hasMeaningfulDraft(normalizedValues)) {
-      window.localStorage.removeItem(key);
-      return;
+  const normalized = normalizeFormData(values);
+  const draft: StoredArticleDraft | null = hasMeaningfulDraft(normalized)
+    ? { values: normalized, baseVersion, updatedAt: new Date().toISOString() }
+    : null;
+  if (key) {
+    try {
+      if (draft) window.localStorage.setItem(key, JSON.stringify(draft));
+      else window.localStorage.removeItem(key);
+    } catch {
+      // 存储空间不足时，调用方仍可保留本页正在编辑的内容。
     }
-    const draft: StoredArticleDraft = {
-      values: normalizedValues,
-      baseVersion,
-      updatedAt: new Date().toISOString(),
-    };
-    window.localStorage.setItem(key, JSON.stringify(draft));
-  } catch {
-    // Local draft is best-effort and must not block writing in the editor.
   }
+  return draft;
 }
 
 export function clearArticleDraft(key: string | null) {
