@@ -103,9 +103,7 @@ export function AlbumPhotoCard({
           </>
         }
       />
-      {!photo.url && (
-        <Typography.Text type="secondary">暂无图片 URL，请检查公开访问地址配置</Typography.Text>
-      )}
+      {!photo.url && <Typography.Text type="secondary">暂无公开图片地址</Typography.Text>}
       <div className="cms-photo-actions">
         <Button type="text" aria-label={`编辑${photo.alt}`} onClick={onEdit}>
           编辑

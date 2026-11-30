@@ -1,6 +1,6 @@
 # Go 后端项目导读
 
-Go 后端负责登录、文章、相册、访问统计、资源及 PostBridge。目录以 `backend/` 为根，本地启动和数据库迁移见 [开发环境](../operations/development-environment.md)。
+Go 后端负责登录、文章、相册、访问统计、资源、AI 连接与 PostBridge。目录以 `backend/` 为根，本地启动和数据库迁移见 [开发环境](../operations/development-environment.md)。
 
 ## 从启动入口阅读
 
@@ -25,6 +25,7 @@ Go 后端负责登录、文章、相册、访问统计、资源及 PostBridge。
 | 访问统计 | [analytics](../../backend/internal/analytics/)把文章、相册或站点事件及相应日计数原子写入，并归档文章和站点旧日计数。[统计 API](../apis/analytics.md) |
 | 首页 | [dashboard](../../backend/internal/dashboard/)读取已有业务数据并提供后台只读汇总。[首页 API](../apis/dashboard.md) |
 | 资源 | [assets](../../backend/internal/assets/)管理文件元数据并记录下载审计；[storage](../../backend/internal/storage/)封装 S3 兼容存储的预签名及对象操作。[文件 API](../apis/assets.md) |
+| AI 接入 | [articlemcp](../../backend/internal/articlemcp/)管理连接授权、草稿协作、相册工具与操作审计。[MCP 接口](../apis/article-mcp.md) |
 | PostBridge | [integrations/postbridge](../../backend/internal/integrations/postbridge/)管理来源授权、内容快照、分发状态及待发来源事件。[PostBridge API](../apis/postbridge.md) |
 
 在模块的 HTTP 入口顺着请求类型、依赖接口和数据库调用阅读。Go 类型通过方法集合满足接口，测试可为处理器提供同一接口的替身，无需启动完整服务。

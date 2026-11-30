@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 type Config struct {
@@ -41,16 +42,17 @@ type Config struct {
 }
 
 type S3Config struct {
-	Endpoint        string
-	Region          string
-	Bucket          string
-	AccessKeyID     string
-	SecretAccessKey string
-	UsePathStyle    bool
-	PublicBaseURL   string
-	BlogImagePrefix string
-	AssetFilePrefix string
-	PhotoPrefix     string
+	Endpoint         string
+	InternalEndpoint string
+	Region           string
+	Bucket           string
+	AccessKeyID      string
+	SecretAccessKey  string
+	UsePathStyle     bool
+	PublicBaseURL    string
+	BlogImagePrefix  string
+	AssetFilePrefix  string
+	PhotoPrefix      string
 }
 
 type SMTPConfig struct {
@@ -81,7 +83,7 @@ func Load() (Config, error) {
 		LogRetentionDays:          positiveIntEnv("LOG_RETENTION_DAYS", 30),
 		AppEnv:                    envOrDefault("APP_ENV", "production"),
 		DevBootstrapAdmin:         parseBoolEnv("DEV_BOOTSTRAP_ADMIN"),
-		DevAdminEmail:             envOrDefault("DEV_ADMIN_EMAIL", "admin@rendering.me"),
+		DevAdminEmail:             envOrDefault("DEV_ADMIN_EMAIL", "admin@example.invalid"),
 		DevAdminName:              envOrDefault("DEV_ADMIN_NAME", "Dev Admin"),
 		DevAdminPassword:          os.Getenv("DEV_ADMIN_PASSWORD"),
 		PublicReadRatePerSecond:   positiveFloatEnv("PUBLIC_READ_RATE_PER_SECOND", 20),
@@ -101,12 +103,13 @@ func Load() (Config, error) {
 		},
 		LoginMFADevLog: parseBoolEnv("LOGIN_MFA_DEV_LOG"),
 		S3: S3Config{
-			// S3_* 同时兼容本地 MinIO 和生产 Cloudflare R2，生产环境由 deploy/production.env 提供。
-			Endpoint:        os.Getenv("S3_ENDPOINT"),
-			Region:          envOrDefault("S3_REGION", "us-east-1"),
-			Bucket:          os.Getenv("S3_BUCKET"),
-			AccessKeyID:     os.Getenv("S3_ACCESS_KEY_ID"),
-			SecretAccessKey: os.Getenv("S3_SECRET_ACCESS_KEY"),
+			// S3_* 同时兼容本地 MinIO 和生产 Cloudflare R2，生产环境由受限配置文件提供。
+			Endpoint:         os.Getenv("S3_ENDPOINT"),
+			InternalEndpoint: strings.TrimSpace(os.Getenv("S3_INTERNAL_ENDPOINT")),
+			Region:           envOrDefault("S3_REGION", "us-east-1"),
+			Bucket:           os.Getenv("S3_BUCKET"),
+			AccessKeyID:      os.Getenv("S3_ACCESS_KEY_ID"),
+			SecretAccessKey:  os.Getenv("S3_SECRET_ACCESS_KEY"),
 			// R2 使用虚拟主机风格寻址，应设为 false；本地 MinIO 使用路径风格，应设为 true。
 			UsePathStyle:    parseBoolEnv("S3_USE_PATH_STYLE"),
 			PublicBaseURL:   strings.TrimRight(os.Getenv("S3_PUBLIC_BASE_URL"), "/"),
@@ -118,6 +121,10 @@ func Load() (Config, error) {
 
 	if cfg.JWTSecret == "" {
 		return Config{}, errors.New("JWT_SECRET is required")
+	}
+	if cfg.AppEnv != "development" && (utf8.RuneCountInString(strings.TrimSpace(cfg.JWTSecret)) < 32 ||
+		strings.TrimSpace(cfg.JWTSecret) == "replace-with-32-plus-character-secret") {
+		return Config{}, errors.New("JWT_SECRET must be a private secret of at least 32 characters")
 	}
 	if cfg.DevBootstrapAdmin && cfg.AppEnv != "development" {
 		return Config{}, errors.New("DEV_BOOTSTRAP_ADMIN is only allowed in development")

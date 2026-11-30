@@ -3,7 +3,7 @@ package config
 import "testing"
 
 func TestLoadUsesDefaultsForOptionalRuntimeValues(t *testing.T) {
-	t.Setenv("JWT_SECRET", "replace-with-32-plus-character-secret")
+	t.Setenv("JWT_SECRET", "synthetic-configuration-test-secret")
 
 	cfg, err := Load()
 	if err != nil {
@@ -40,7 +40,7 @@ func TestLoadUsesDefaultsForOptionalRuntimeValues(t *testing.T) {
 }
 
 func TestLoadReadsArticleLogRetentionSettings(t *testing.T) {
-	t.Setenv("JWT_SECRET", "replace-with-32-plus-character-secret")
+	t.Setenv("JWT_SECRET", "synthetic-configuration-test-secret")
 	t.Setenv("ARTICLE_LOG_RETENTION_LIMIT", "50")
 
 	cfg, err := Load()
@@ -62,7 +62,7 @@ func TestLoadReadsArticleLogRetentionSettings(t *testing.T) {
 }
 
 func TestLoadReadsPublicRateLimitSettings(t *testing.T) {
-	t.Setenv("JWT_SECRET", "replace-with-32-plus-character-secret")
+	t.Setenv("JWT_SECRET", "synthetic-configuration-test-secret")
 	t.Setenv("PUBLIC_READ_RATE_PER_SECOND", "12.5")
 	t.Setenv("PUBLIC_READ_BURST", "25")
 	t.Setenv("PUBLIC_SEARCH_RATE_PER_SECOND", "3")
@@ -83,7 +83,7 @@ func TestLoadReadsPublicRateLimitSettings(t *testing.T) {
 }
 
 func TestLoadRejectsNonFinitePublicRateLimitSettings(t *testing.T) {
-	t.Setenv("JWT_SECRET", "replace-with-32-plus-character-secret")
+	t.Setenv("JWT_SECRET", "synthetic-configuration-test-secret")
 	t.Setenv("PUBLIC_READ_RATE_PER_SECOND", "NaN")
 	t.Setenv("PUBLIC_SEARCH_RATE_PER_SECOND", "+Inf")
 
@@ -109,7 +109,7 @@ func TestLoadRequiresJWTSecret(t *testing.T) {
 }
 
 func TestLoadFallsBackToDefaultLogRetention(t *testing.T) {
-	t.Setenv("JWT_SECRET", "replace-with-32-plus-character-secret")
+	t.Setenv("JWT_SECRET", "synthetic-configuration-test-secret")
 	t.Setenv("LOG_RETENTION_DAYS", "0")
 
 	cfg, err := Load()
@@ -124,20 +124,21 @@ func TestLoadFallsBackToDefaultLogRetention(t *testing.T) {
 func TestLoadReadsDatabaseAndS3Settings(t *testing.T) {
 	t.Setenv("HTTP_ADDR", ":9090")
 	t.Setenv("DATABASE_URL", "postgres://rendering:secret@127.0.0.1:5432/rendering_cms?sslmode=disable")
-	t.Setenv("JWT_SECRET", "replace-with-32-plus-character-secret")
+	t.Setenv("JWT_SECRET", "synthetic-configuration-test-secret")
 	t.Setenv("FRONTEND_ORIGIN", "http://localhost:5173")
 	t.Setenv("LOG_DIR", "/var/log/rendering-cms-platform")
 	t.Setenv("LOG_RETENTION_DAYS", "7")
 	t.Setenv("APP_ENV", "development")
 	t.Setenv("DEV_BOOTSTRAP_ADMIN", "true")
-	t.Setenv("DEV_ADMIN_EMAIL", "admin@rendering.me")
+	t.Setenv("DEV_ADMIN_EMAIL", "admin@example.invalid")
 	t.Setenv("DEV_ADMIN_NAME", "Dev Admin")
-	t.Setenv("DEV_ADMIN_PASSWORD", "rendering_dev_password")
+	t.Setenv("DEV_ADMIN_PASSWORD", "synthetic-local-test-password")
 	t.Setenv("S3_ENDPOINT", "http://127.0.0.1:9000")
+	t.Setenv("S3_INTERNAL_ENDPOINT", "http://minio:9000")
 	t.Setenv("S3_REGION", "us-east-1")
 	t.Setenv("S3_BUCKET", "rendering-assets")
 	t.Setenv("S3_ACCESS_KEY_ID", "rendering")
-	t.Setenv("S3_SECRET_ACCESS_KEY", "rendering_dev_password")
+	t.Setenv("S3_SECRET_ACCESS_KEY", "synthetic-local-test-password")
 	t.Setenv("S3_USE_PATH_STYLE", "true")
 	t.Setenv("S3_PUBLIC_BASE_URL", "https://assets.rendering.me")
 	t.Setenv("S3_BLOG_IMAGE_PREFIX", "blog-images")
@@ -156,6 +157,9 @@ func TestLoadReadsDatabaseAndS3Settings(t *testing.T) {
 	}
 	if cfg.DatabaseURL == "" {
 		t.Fatal("DatabaseURL is empty")
+	}
+	if cfg.S3.InternalEndpoint != "http://minio:9000" {
+		t.Fatalf("S3.InternalEndpoint = %q", cfg.S3.InternalEndpoint)
 	}
 	if cfg.S3.Bucket != "rendering-assets" {
 		t.Fatalf("S3.Bucket = %q, want rendering-assets", cfg.S3.Bucket)
@@ -181,19 +185,19 @@ func TestLoadReadsDatabaseAndS3Settings(t *testing.T) {
 	if !cfg.DevBootstrapAdmin {
 		t.Fatal("DevBootstrapAdmin = false, want true")
 	}
-	if cfg.DevAdminEmail != "admin@rendering.me" {
-		t.Fatalf("DevAdminEmail = %q, want admin@rendering.me", cfg.DevAdminEmail)
+	if cfg.DevAdminEmail != "admin@example.invalid" {
+		t.Fatalf("DevAdminEmail = %q, want admin@example.invalid", cfg.DevAdminEmail)
 	}
 	if cfg.DevAdminName != "Dev Admin" {
 		t.Fatalf("DevAdminName = %q, want Dev Admin", cfg.DevAdminName)
 	}
-	if cfg.DevAdminPassword != "rendering_dev_password" {
+	if cfg.DevAdminPassword != "synthetic-local-test-password" {
 		t.Fatalf("DevAdminPassword = %q, want configured dev password", cfg.DevAdminPassword)
 	}
 }
 
 func TestLoadUsesDefaultS3Prefixes(t *testing.T) {
-	t.Setenv("JWT_SECRET", "replace-with-32-plus-character-secret")
+	t.Setenv("JWT_SECRET", "synthetic-configuration-test-secret")
 
 	cfg, err := Load()
 	if err != nil {
@@ -209,7 +213,7 @@ func TestLoadUsesDefaultS3Prefixes(t *testing.T) {
 }
 
 func TestLoadDefaultsS3PathStyleToFalse(t *testing.T) {
-	t.Setenv("JWT_SECRET", "replace-with-32-plus-character-secret")
+	t.Setenv("JWT_SECRET", "synthetic-configuration-test-secret")
 
 	cfg, err := Load()
 	if err != nil {
@@ -222,7 +226,7 @@ func TestLoadDefaultsS3PathStyleToFalse(t *testing.T) {
 }
 
 func TestLoadReadsMultipleFrontendOrigins(t *testing.T) {
-	t.Setenv("JWT_SECRET", "replace-with-32-plus-character-secret")
+	t.Setenv("JWT_SECRET", "synthetic-configuration-test-secret")
 	t.Setenv("FRONTEND_ORIGINS", "http://127.0.0.1:3000, http://127.0.0.1:5173")
 
 	cfg, err := Load()
@@ -242,7 +246,7 @@ func TestLoadReadsMultipleFrontendOrigins(t *testing.T) {
 }
 
 func TestLoadDisablesMFAByDefaultWithoutSMTP(t *testing.T) {
-	t.Setenv("JWT_SECRET", "replace-with-32-plus-character-secret")
+	t.Setenv("JWT_SECRET", "synthetic-configuration-test-secret")
 
 	cfg, err := Load()
 	if err != nil {
@@ -263,7 +267,7 @@ func TestLoadDisablesMFAByDefaultWithoutSMTP(t *testing.T) {
 }
 
 func TestLoadEnablesMFAWhenSMTPConfigured(t *testing.T) {
-	t.Setenv("JWT_SECRET", "replace-with-32-plus-character-secret")
+	t.Setenv("JWT_SECRET", "synthetic-configuration-test-secret")
 	t.Setenv("SMTP_HOST", "smtp.example.com")
 	t.Setenv("SMTP_USERNAME", "cms@example.com")
 	t.Setenv("SMTP_PASSWORD", "授权码或密码")
@@ -281,7 +285,7 @@ func TestLoadEnablesMFAWhenSMTPConfigured(t *testing.T) {
 }
 
 func TestLoadHonorsExplicitMFAFlag(t *testing.T) {
-	t.Setenv("JWT_SECRET", "replace-with-32-plus-character-secret")
+	t.Setenv("JWT_SECRET", "synthetic-configuration-test-secret")
 	t.Setenv("APP_ENV", "development")
 	t.Setenv("SMTP_HOST", "smtp.example.com")
 	t.Setenv("SMTP_USERNAME", "cms@example.com")
@@ -308,7 +312,7 @@ func TestLoadHonorsExplicitMFAFlag(t *testing.T) {
 }
 
 func TestLoadReadsSMTPFromSettings(t *testing.T) {
-	t.Setenv("JWT_SECRET", "replace-with-32-plus-character-secret")
+	t.Setenv("JWT_SECRET", "synthetic-configuration-test-secret")
 	t.Setenv("SMTP_HOST", "smtp.qq.com")
 	t.Setenv("SMTP_PORT", "587")
 	t.Setenv("SMTP_USERNAME", "cms@example.com")

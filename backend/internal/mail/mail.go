@@ -1,8 +1,10 @@
 package mail
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
+	"net"
 	"net/smtp"
 	"strconv"
 	"strings"
@@ -37,7 +39,7 @@ func NewSMTPSender(config SMTPConfig) *SMTPSender {
 }
 
 // SendLoginCode 发送登录验证码邮件，正文为纯文本中文内容。
-func (sender *SMTPSender) SendLoginCode(to string, code string, ttl time.Duration) error {
+func (sender *SMTPSender) SendLoginCode(ctx context.Context, to string, code string, ttl time.Duration) error {
 	config := sender.config
 	if !config.Configured() {
 		return fmt.Errorf("smtp is not configured")
@@ -65,32 +67,41 @@ func (sender *SMTPSender) SendLoginCode(to string, code string, ttl time.Duratio
 		body,
 	}, "\r\n")
 
-	addr := config.Host + ":" + strconv.Itoa(config.Port)
+	addr := net.JoinHostPort(config.Host, strconv.Itoa(config.Port))
 	auth := smtp.PlainAuth("", config.Username, config.Password, config.Host)
 
-	if config.Port == SMTPPortImplicitTLS {
-		return sender.sendImplicitTLS(addr, config.Host, auth, config.From, to, message)
-	}
-	return smtp.SendMail(addr, auth, config.From, []string{to}, []byte(message))
-}
-
-func (sender *SMTPSender) sendImplicitTLS(addr string, host string, auth smtp.Auth, from string, to string, message string) error {
-	conn, err := tls.Dial("tcp", addr, &tls.Config{ServerName: host})
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return fmt.Errorf("dial smtp over tls: %w", err)
+		return fmt.Errorf("dial smtp: %w", err)
 	}
 	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
 
-	client, err := smtp.NewClient(conn, host)
+	var transport net.Conn = conn
+	tlsConfig := &tls.Config{ServerName: config.Host}
+	if config.Port == SMTPPortImplicitTLS {
+		transport = tls.Client(conn, tlsConfig)
+	}
+	client, err := smtp.NewClient(transport, config.Host)
 	if err != nil {
 		return fmt.Errorf("create smtp client: %w", err)
 	}
 	defer client.Close()
 
+	if config.Port != SMTPPortImplicitTLS {
+		if ok, _ := client.Extension("STARTTLS"); ok {
+			if err := client.StartTLS(tlsConfig); err != nil {
+				return fmt.Errorf("start smtp tls: %w", err)
+			}
+		}
+	}
 	if err = client.Auth(auth); err != nil {
 		return fmt.Errorf("smtp auth: %w", err)
 	}
-	if err = client.Mail(from); err != nil {
+	if err = client.Mail(config.From); err != nil {
 		return fmt.Errorf("smtp mail from: %w", err)
 	}
 	if err = client.Rcpt(to); err != nil {

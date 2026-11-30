@@ -20,7 +20,7 @@ order by a.created_at desc,a.album_id limit sqlc.arg('limit') offset sqlc.arg('o
 
 -- name: ListMCPPhotos :many
 select p.photo_id,p.alt,p.caption,p.taken_at,p.position,p.width,p.height,a.public_url
-from album_photos p join assets a using(asset_id)
+from album_photos p left join assets a on a.asset_id=p.asset_id and a.status='active' and a.deleted_at is null
 where p.album_id=$1 order by p.position,p.photo_id limit $2 offset $3;
 
 -- name: FindMCPUpload :one

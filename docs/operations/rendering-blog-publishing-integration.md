@@ -13,7 +13,7 @@ CMS 管理文章的草稿、发布状态和修订，Rendering 负责公开页面
 
 ## 配置与索引刷新
 
-在 Rendering 的 Web 环境配置中，将服务端 `CMS_API_BASE` 设置为 `https://cms.zhomboin.com/api/v1`，确保构建和运行时读取同一地址。客户端上报另用构建期的 `NEXT_PUBLIC_CMS_API_BASE)，见 [统计对接](rendering-blog-analytics-integration.md)。Rendering 对 CMS 文章读取设置 60 秒缓存刷新周期，另外使用可配置的超时及列表、详情响应大小上限。
+在 Rendering 的 Web 环境配置中，将服务端 `CMS_API_BASE` 设置为 `https://cms.zhomboin.com/api/v1`，确保构建和运行时读取同一地址。客户端上报另用构建期的 `NEXT_PUBLIC_CMS_API_BASE`，见 [统计对接](rendering-blog-analytics-integration.md)。Rendering 对 CMS 文章读取设置 60 秒缓存刷新周期，另外使用可配置的超时及列表、详情响应大小上限。
 
 Rendering 使用构建期 Pagefind。其运维文档记录 CMS 内容变更可触发重建，即使 Rendering 的 Git 提交未变化。触发器、认证、日志与重试以实际环境配置为准。普通 Git 定时任务在没有新提交时会退出。需要人工重建时，从 Rendering 运维入口执行经批准的强制部署。正在运行的应用通过健康检查后才会切换已暂存的搜索索引。[Rendering 部署与索引操作](https://github.com/zhomboin/Rendering/blob/main/docs/linux-systemd-deployment.zh-CN.md#cms-内容更新与重建)
 

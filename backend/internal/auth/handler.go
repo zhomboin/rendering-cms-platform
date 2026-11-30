@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"rendering-cms-platform/backend/internal/database/dbgen"
@@ -102,16 +103,8 @@ func NewLoginHandler(deps LoginDeps) http.HandlerFunc {
 		}
 		ipHash := ipHashFromRequest(r)
 
-		if svc.attempts != nil {
-			locked, err := isLoginLocked(r.Context(), svc.attempts, request.Email, ipHash, svc.now())
-			if err != nil {
-				writeAuthError(w, http.StatusInternalServerError, "登录安全检查失败")
-				return
-			}
-			if locked {
-				writeAuthError(w, http.StatusTooManyRequests, "登录失败次数过多，请稍后再试")
-				return
-			}
+		if !svc.allowLoginAttempt(w, r, request.Email, ipHash) {
+			return
 		}
 
 		user, err := svc.finder.FindUserByEmail(r.Context(), request.Email)
@@ -168,11 +161,15 @@ func (svc *loginService) completeLogin(w http.ResponseWriter, r *http.Request, u
 	})
 }
 
-func NewRefreshHandler(secret string) http.HandlerFunc {
-	return NewRefreshHandlerWithClock(secret, time.Now)
+type refreshUserStore interface {
+	GetUserByID(context.Context, pgtype.UUID) (dbgen.GetUserByIDRow, error)
 }
 
-func NewRefreshHandlerWithClock(secret string, now func() time.Time) http.HandlerFunc {
+func NewRefreshHandler(secret string, users refreshUserStore) http.HandlerFunc {
+	return newRefreshHandler(secret, users, time.Now)
+}
+
+func newRefreshHandler(secret string, users refreshUserStore, now func() time.Time) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var request RefreshRequest
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
@@ -190,12 +187,26 @@ func NewRefreshHandlerWithClock(secret string, now func() time.Time) http.Handle
 			writeAuthError(w, http.StatusUnauthorized, "无效或过期的 refresh token")
 			return
 		}
-		if claims.Role != "admin" && claims.Role != "editor" {
-			writeAuthError(w, http.StatusForbidden, "用户无后台访问权限")
+		var id pgtype.UUID
+		if err := id.Scan(claims.UserID); err != nil || !id.Valid {
+			writeAuthError(w, http.StatusUnauthorized, "无效或过期的 refresh token")
+			return
+		}
+		user, err := users.GetUserByID(r.Context(), id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeAuthError(w, http.StatusUnauthorized, "登录已失效，请重新登录")
+			return
+		}
+		if err != nil {
+			writeAuthError(w, http.StatusInternalServerError, "登录状态检查失败")
+			return
+		}
+		if string(user.Role) != claims.Role || (user.Role != "admin" && user.Role != "editor") {
+			writeAuthError(w, http.StatusForbidden, "用户权限已变更，请重新登录")
 			return
 		}
 
-		tokens, err := IssueTokenPairWithClock(secret, claims.UserID, claims.Role, now)
+		tokens, err := IssueTokenPairWithClock(secret, user.UserID.String(), string(user.Role), now)
 		if err != nil {
 			writeAuthError(w, http.StatusInternalServerError, "登录令牌生成失败")
 			return
@@ -207,8 +218,24 @@ func NewRefreshHandlerWithClock(secret string, now func() time.Time) http.Handle
 	}
 }
 
+func (svc *loginService) allowLoginAttempt(w http.ResponseWriter, r *http.Request, email, ipHash string) bool {
+	if svc.attempts == nil {
+		return true
+	}
+	locked, err := isLoginLocked(r.Context(), svc.attempts, email, ipHash, svc.now())
+	if err != nil {
+		writeAuthError(w, http.StatusInternalServerError, "登录安全检查失败")
+		return false
+	}
+	if locked {
+		writeAuthError(w, http.StatusTooManyRequests, "登录失败次数过多，请稍后再试")
+		return false
+	}
+	return true
+}
+
 func isLoginLocked(ctx context.Context, store LoginAttemptStore, email string, ipHash string, currentTime time.Time) (bool, error) {
-	cutoff := pgtype.Timestamptz{Time: currentTime.Add(-time.Hour), Valid: true}
+	cutoff := pgtype.Timestamptz{Time: lockoutHistoryStart(currentTime), Valid: true}
 	emailFailures, err := store.ListRecentFailedLoginAttemptsByEmail(ctx, dbgen.ListRecentFailedLoginAttemptsByEmailParams{
 		CreatedAt: cutoff,
 		Email:     email,

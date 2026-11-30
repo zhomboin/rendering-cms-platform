@@ -17,24 +17,19 @@ import {
   Switch,
   InputNumber,
   Popconfirm,
-  Drawer,
-  Table,
 } from 'antd';
 import { HistoryOutlined, LockOutlined, EyeOutlined, UnlockOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   createAdminArticle,
-  getArticleRevision,
   listAdminArticles,
-  listArticleRevisions,
   markAdminArticlePrivate,
   publishAdminArticle,
   restoreAdminArticleToDraft,
   unpublishAdminArticle,
   updateAdminArticle,
 } from '../../api/articles';
-import type { ArticleFormData, ArticleRevisionSummary } from '../../api/articles';
-import { diffLines } from './revisionDiff';
+import type { ArticleFormData } from '../../api/articles';
 import { ArticleImageDialog } from './ArticleImageDialog';
 import { ArticleCoverPicker } from './ArticleCoverPicker';
 import { insertArticleImages } from './articleImageUtils';
@@ -47,9 +42,10 @@ import {
   getArticleDraftKey,
   loadArticleDraft,
   saveArticleDraft,
+  type StoredArticleDraft,
   clearArticleDraft,
 } from './articleEditorDraft';
-import { revisionListColumns, formatRevisionTime } from './articleRevisionColumns';
+import { ArticleRevisionDrawer } from './ArticleRevisionDrawer';
 import { normalizeArticleTag, normalizeArticleTags } from './articleTags';
 import { FullscreenIcon, ExitFullscreenIcon } from './ArticleEditorIcons';
 import { markdownActions, type MarkdownAction } from './articleMarkdownActions';
@@ -59,7 +55,7 @@ const { Title, Text } = Typography;
 const { TextArea } = Input;
 
 export default function ArticleEditorPage() {
-  const { message, modal } = App.useApp();
+  const { message } = App.useApp();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -78,8 +74,10 @@ export default function ArticleEditorPage() {
   const [baseVersion, setBaseVersion] = useState<number>();
   const [restoredDraftAt, setRestoredDraftAt] = useState<string | null>(null);
   const [revisionDrawerOpen, setRevisionDrawerOpen] = useState(false);
-  const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const isEdit = Boolean(id);
+  const pendingDraft = useRef<{ articleId?: string; draft: StoredArticleDraft | null } | null>(
+    null,
+  );
   const draftKey = useMemo(() => getArticleDraftKey(id), [id]);
 
   const articlesQuery = useQuery({
@@ -92,18 +90,6 @@ export default function ArticleEditorPage() {
     );
     return tags.sort((a, b) => a.localeCompare(b)).map((value) => ({ value }));
   }, [articlesQuery.data]);
-
-  const revisionsQuery = useQuery({
-    queryKey: ['article-revisions', id],
-    queryFn: () => listArticleRevisions(id as string),
-    enabled: revisionDrawerOpen && isEdit,
-  });
-
-  const revisionDetailQuery = useQuery({
-    queryKey: ['article-revision', id, selectedVersion],
-    queryFn: () => getArticleRevision(id as string, selectedVersion as number),
-    enabled: revisionDrawerOpen && selectedVersion !== null,
-  });
 
   const currentArticle = useMemo(
     () => articlesQuery.data?.find((article) => article.articleId === id),
@@ -118,9 +104,10 @@ export default function ArticleEditorPage() {
   useEffect(() => {
     setRestoredDraftAt(null);
     setImageModalOpen(false);
+    if (pendingDraft.current && pendingDraft.current.articleId !== id) pendingDraft.current = null;
+    const draft = pendingDraft.current ? pendingDraft.current.draft : loadArticleDraft(draftKey);
     if (!isEdit) {
       setBaseVersion(undefined);
-      const draft = loadArticleDraft(draftKey);
       form.setFieldsValue(draft?.values ?? initialFormData);
       if (draft) setRestoredDraftAt(draft.updatedAt);
       return;
@@ -138,7 +125,6 @@ export default function ArticleEditorPage() {
         featuredAt: currentArticle.featuredAt ?? null,
         coverImageUrl: currentArticle.coverImageUrl ?? '',
       };
-      const draft = loadArticleDraft(draftKey);
       setBaseVersion(draft?.baseVersion ?? currentArticle.version);
       form.setFieldsValue({
         ...articleValues,
@@ -147,10 +133,11 @@ export default function ArticleEditorPage() {
       });
       if (draft) setRestoredDraftAt(draft.updatedAt);
     }
-  }, [currentArticle, draftKey, form, isEdit]);
+  }, [currentArticle, draftKey, form, id, isEdit]);
 
-  const rememberDraft = (values: Partial<ArticleFormData>) =>
-    saveArticleDraft(draftKey, values, baseVersion);
+  const rememberDraft = (values: Partial<ArticleFormData>, version = baseVersion) => {
+    pendingDraft.current = { articleId: id, draft: saveArticleDraft(draftKey, values, version) };
+  };
   const hasVersionConflict =
     baseVersion !== undefined &&
     currentArticle?.version !== undefined &&
@@ -164,6 +151,7 @@ export default function ArticleEditorPage() {
       return createAdminArticle(toPayload(values));
     },
     onSuccess: async (article) => {
+      pendingDraft.current = null;
       clearArticleDraft(draftKey);
       message.success(article.status === 'private' ? '私有文章已保存' : '草稿已保存');
       await queryClient.invalidateQueries({ queryKey: ['admin-articles'] });
@@ -185,6 +173,7 @@ export default function ArticleEditorPage() {
       return publishAdminArticle(saved.articleId, saved.version);
     },
     onSuccess: async () => {
+      pendingDraft.current = null;
       clearArticleDraft(draftKey);
       message.success('文章已发布');
       setPublishModalOpen(false);
@@ -234,71 +223,6 @@ export default function ArticleEditorPage() {
       message.error(error instanceof Error ? error.message : '文章转为草稿失败');
     },
   });
-
-  const revisionDetail = revisionDetailQuery.data;
-  const revisionMetaChanges = useMemo(() => {
-    if (!currentArticle || !revisionDetail) return [];
-    const changes: Array<{ label: string; current: string; revision: string }> = [];
-    const compare = (label: string, currentValue: string, revisionValue: string) => {
-      if (currentValue !== revisionValue) {
-        changes.push({
-          label,
-          current: currentValue || '（空）',
-          revision: revisionValue || '（空）',
-        });
-      }
-    };
-    compare('标题', currentArticle.title, revisionDetail.title);
-    compare('英文名', currentArticle.articleName, revisionDetail.articleName);
-    compare('摘要', currentArticle.summary ?? '', revisionDetail.summary ?? '');
-    compare('标签', (currentArticle.tags ?? []).join('、'), (revisionDetail.tags ?? []).join('、'));
-    compare(
-      '首页精选',
-      currentArticle.featured ? '是' : '否',
-      revisionDetail.featured ? '是' : '否',
-    );
-    compare(
-      '精选排序',
-      String(currentArticle.featuredRank ?? 100),
-      String(revisionDetail.featuredRank ?? 100),
-    );
-    compare('封面图片', currentArticle.coverImageUrl ?? '', revisionDetail.coverImageUrl ?? '');
-    return changes;
-  }, [currentArticle, revisionDetail]);
-
-  const revisionBodyDiff = useMemo(() => {
-    if (!revisionDetail) return [];
-    return diffLines(currentArticle?.bodyMdx ?? '', revisionDetail.bodyMdx ?? '');
-  }, [currentArticle, revisionDetail]);
-
-  const handleRestoreRevision = () => {
-    if (!revisionDetail || !currentArticle) return;
-    modal.confirm({
-      title: `恢复到 v${revisionDetail.version}？`,
-      content: '该版本内容会载入编辑器并暂存为本地草稿，不会自动保存；请检查内容后手动保存草稿。',
-      okText: '载入版本',
-      cancelText: '取消',
-      onOk: () => {
-        const restoredValues: ArticleFormData = {
-          title: revisionDetail.title,
-          slug: currentArticle.slug,
-          articleName: revisionDetail.articleName,
-          summary: revisionDetail.summary ?? '',
-          tags: normalizeArticleTags(revisionDetail.tags ?? []),
-          bodyMdx: revisionDetail.bodyMdx ?? '',
-          featured: revisionDetail.featured ?? false,
-          featuredRank: revisionDetail.featuredRank ?? 100,
-          featuredAt: revisionDetail.featuredAt ?? null,
-          coverImageUrl: revisionDetail.coverImageUrl ?? '',
-        };
-        form.setFieldsValue(restoredValues);
-        rememberDraft(restoredValues);
-        setSelectedVersion(null);
-        setRevisionDrawerOpen(false);
-        message.success('已载入历史版本内容，确认后保存草稿');
-      },
-    });
-  };
 
   const formatArticleName = () => {
     const value = form.getFieldValue('articleName') ?? '';
@@ -498,7 +422,6 @@ export default function ArticleEditorPage() {
             <Button
               icon={<HistoryOutlined />}
               onClick={() => {
-                setSelectedVersion(null);
                 setRevisionDrawerOpen(true);
               }}
             >
@@ -531,7 +454,7 @@ export default function ArticleEditorPage() {
               </Button>
               <Button
                 onClick={() => {
-                  saveArticleDraft(draftKey, form.getFieldsValue(), currentArticle.version);
+                  rememberDraft(form.getFieldsValue(), currentArticle.version);
                   setBaseVersion(currentArticle.version);
                 }}
               >
@@ -832,124 +755,19 @@ export default function ArticleEditorPage() {
         />
       )}
 
-      <Drawer
-        title="历史版本"
-        placement="right"
-        size={560}
-        open={revisionDrawerOpen}
-        onClose={() => {
-          setRevisionDrawerOpen(false);
-          setSelectedVersion(null);
-        }}
-      >
-        {selectedVersion === null ? (
-          <Table<ArticleRevisionSummary>
-            size="small"
-            rowKey="version"
-            loading={revisionsQuery.isLoading}
-            dataSource={revisionsQuery.data ?? []}
-            pagination={{ pageSize: 8, showSizeChanger: false }}
-            onRow={(record) => ({
-              onClick: () => setSelectedVersion(record.version),
-              style: { cursor: 'pointer' },
-            })}
-            columns={revisionListColumns(currentArticle?.version)}
-          />
-        ) : (
-          <Space direction="vertical" size={16} style={{ width: '100%' }}>
-            <div className="revision-drawer__toolbar">
-              <Button size="small" onClick={() => setSelectedVersion(null)}>
-                ← 返回版本列表
-              </Button>
-              <Tooltip
-                title={
-                  isEditableArticle
-                    ? ''
-                    : '请先将文章恢复为可编辑状态（草稿或私有），再载入历史版本'
-                }
-              >
-                <span>
-                  <Button
-                    type="primary"
-                    size="small"
-                    disabled={!isEditableArticle || !revisionDetail}
-                    onClick={handleRestoreRevision}
-                  >
-                    恢复此版本
-                  </Button>
-                </span>
-              </Tooltip>
-            </div>
-
-            {revisionDetailQuery.isLoading && <Skeleton active paragraph={{ rows: 6 }} />}
-            {revisionDetailQuery.error && (
-              <Alert
-                type="error"
-                showIcon
-                title={
-                  revisionDetailQuery.error instanceof Error
-                    ? revisionDetailQuery.error.message
-                    : '修订版本读取失败'
-                }
-              />
-            )}
-            {revisionDetail && (
-              <>
-                <div>
-                  <Text type="secondary" style={{ fontSize: 12 }}>
-                    对比方向：当前内容 → v{revisionDetail.version}（
-                    {formatRevisionTime(revisionDetail.updatedAt)} 的快照）。
-                  </Text>
-                </div>
-
-                {revisionMetaChanges.length > 0 ? (
-                  <div className="revision-meta">
-                    {revisionMetaChanges.map((change) => (
-                      <div className="revision-meta__row" key={change.label}>
-                        <span className="revision-meta__label">{change.label}</span>
-                        <span className="revision-meta__value revision-meta__value--current">
-                          {change.current}
-                        </span>
-                        <span className="revision-meta__arrow">→</span>
-                        <span className="revision-meta__value revision-meta__value--target">
-                          {change.revision}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <Text type="secondary">元数据无差异。</Text>
-                )}
-
-                <div>
-                  <Text
-                    type="secondary"
-                    style={{ fontSize: 12, display: 'block', marginBottom: 8 }}
-                  >
-                    正文差异：绿色为 v{revisionDetail.version}{' '}
-                    内容（恢复后生效），红色为当前内容（恢复后移除）。
-                  </Text>
-                  {revisionBodyDiff.every((line) => line.type === 'same') ? (
-                    <Alert type="info" showIcon title="正文无差异" />
-                  ) : (
-                    <div className="revision-diff">
-                      {revisionBodyDiff.map((line, index) => (
-                        <div
-                          key={index}
-                          className={`revision-diff__line revision-diff__line--${line.type}`}
-                        >
-                          {line.type === 'add' ? '+ ' : line.type === 'remove' ? '− ' : '  '}
-                          {line.text || ' '}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </>
-            )}
-          </Space>
-        )}
-      </Drawer>
+      {id && (
+        <ArticleRevisionDrawer
+          key={id}
+          id={id}
+          currentArticle={currentArticle}
+          open={revisionDrawerOpen}
+          onClose={() => setRevisionDrawerOpen(false)}
+          onRestore={(values) => {
+            form.setFieldsValue(values);
+            rememberDraft(values);
+          }}
+        />
+      )}
     </div>
   );
 }

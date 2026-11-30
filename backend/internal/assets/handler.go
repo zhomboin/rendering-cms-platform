@@ -125,6 +125,10 @@ func (h Handler) createUploadURL(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "文章图片只能上传图片类型")
 		return
 	}
+	if payload.Usage == UploadUsageBlogImage && h.options.PublicBaseURL == "" {
+		writeError(w, http.StatusServiceUnavailable, "文章图片未配置公开访问地址")
+		return
+	}
 	userID, err := uuidFromString(user.UserID)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "用户 ID 无效")
@@ -133,7 +137,13 @@ func (h Handler) createUploadURL(w http.ResponseWriter, r *http.Request) {
 
 	storageKey := h.storageKeyFor(payload.Filename, payload.Usage)
 	publicURL := h.publicURLFor(storageKey, payload.Usage)
-	// 先写入资源元数据和 storage_key；文件本体随后由前端通过预签名 URL 直传到 R2。
+	uploadURL, err := h.signer.PresignUploadURL(r.Context(), storageKey, payload.ContentType, int64(payload.ByteSize), presignExpiry)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "上传 URL 生成失败")
+		return
+	}
+
+	// 签名成功后记录元数据，浏览器在收到响应后直传对象存储。
 	asset, err := h.queries.CreateAsset(r.Context(), dbgen.CreateAssetParams{
 		Filename:    payload.Filename,
 		ContentType: payload.ContentType,
@@ -144,12 +154,6 @@ func (h Handler) createUploadURL(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "资源记录创建失败")
-		return
-	}
-	// 返回给浏览器的是短期 PUT URL，不包含 R2 密钥；实际上传由前端直接 PUT 到该 URL。
-	uploadURL, err := h.signer.PresignUploadURL(r.Context(), storageKey, payload.ContentType, int64(payload.ByteSize), presignExpiry)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "上传 URL 生成失败")
 		return
 	}
 

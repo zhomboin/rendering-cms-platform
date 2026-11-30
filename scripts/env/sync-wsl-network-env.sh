@@ -3,16 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENV_FILE="${ENV_FILE:-$ROOT_DIR/.env}"
-DEV_ENV_EXAMPLE="$ROOT_DIR/scripts/env/dev.env.example"
-
-if [ ! -f "$ENV_FILE" ]; then
-  if [ -f "$DEV_ENV_EXAMPLE" ]; then
-    cp "$DEV_ENV_EXAMPLE" "$ENV_FILE"
-  else
-    echo "Missing .env and scripts/env/dev.env.example." >&2
-    exit 1
-  fi
-fi
+python3 "$ROOT_DIR/scripts/env/init-dev-env.py" "$ENV_FILE"
 
 if [ -z "${WSL_IP:-}" ] && [ -z "${WIN_IP:-}" ] && [ -f "$HOME/.bashrc" ]; then
   set +u
@@ -54,11 +45,12 @@ resolve_browser_host() {
   esac
 }
 
-upsert_env() {
+upsert_env() (
   local key="$1"
   local value="$2"
   local tmp
-  tmp="$(mktemp)"
+  tmp="$(mktemp "${ENV_FILE}.XXXXXXXX")"
+  trap 'rm -f -- "$tmp"' EXIT
   awk -v key="$key" -v value="$value" '
     BEGIN { found = 0 }
     $0 ~ "^" key "=" {
@@ -74,7 +66,7 @@ upsert_env() {
     }
   ' "$ENV_FILE" > "$tmp"
   mv "$tmp" "$ENV_FILE"
-}
+)
 
 BROWSER_ACCESS_HOST="$(resolve_browser_host)"
 if [ -z "$BROWSER_ACCESS_HOST" ]; then
@@ -94,6 +86,7 @@ FRONTEND_EXTRA_PORTS="${FRONTEND_EXTRA_PORTS:-3000}"
 BACKEND_PORT="${BACKEND_PORT:-8080}"
 MINIO_PORT="${MINIO_PORT:-9000}"
 
+upsert_env "DEV_BIND_HOST" "$BROWSER_ACCESS_HOST"
 upsert_env "FRONTEND_ORIGIN" "http://$BROWSER_ACCESS_HOST:$FRONTEND_PORT"
 frontend_origins="http://$BROWSER_ACCESS_HOST:$FRONTEND_PORT"
 IFS=',' read -r -a extra_ports <<< "$FRONTEND_EXTRA_PORTS"

@@ -1,22 +1,15 @@
+import { ApiRequestError } from './errors';
 import axios from 'axios';
 import type { AxiosError, InternalAxiosRequestConfig } from 'axios';
-import { clearAuthToken, getAuthToken, getRefreshToken, setAuthToken, setRefreshToken } from './auth-token';
+import {
+  clearAuthToken,
+  getAuthToken,
+  getRefreshToken,
+  getSessionIdentity,
+  saveTokens,
+} from './auth-token';
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? 'http://127.0.0.1:8080/api/v1';
-
-interface ApiError {
-  status: number;
-  message: string;
-}
-
-class ApiRequestError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.name = 'ApiRequestError';
-    this.status = status;
-  }
-}
 
 const apiClient = axios.create({
   baseURL: API_BASE,
@@ -34,9 +27,14 @@ const refreshClient = axios.create({
   },
 });
 
-let refreshTokenRequest: Promise<string | null> | null = null;
+let pendingRefresh: { token: string; result: Promise<string | null> } | undefined;
 
 apiClient.interceptors.request.use((config) => {
+  const request = config as RetriableRequestConfig;
+  if (request.__authRetry && request.session !== getSessionIdentity()) {
+    throw new ApiRequestError(401, '登录会话已变更');
+  }
+  request.session = getSessionIdentity();
   const token = getAuthToken();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -48,19 +46,33 @@ apiClient.interceptors.request.use((config) => {
 });
 
 apiClient.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const request = response.config as RetriableRequestConfig;
+    if (request.url?.startsWith('/admin/') && request.session !== getSessionIdentity()) {
+      throw new ApiRequestError(401, '登录会话已变更');
+    }
+    return response;
+  },
   async (error: AxiosError<{ error?: string; message?: string }>) => {
     const apiError = toApiRequestError(error);
     const originalRequest = error.config as RetriableRequestConfig | undefined;
-    if (apiError.status === 401 && originalRequest && !originalRequest.__authRetry && !isAuthRefreshRequest(originalRequest)) {
-      originalRequest.__authRetry = true;
-      const refreshedToken = await refreshAuthToken();
-      if (refreshedToken) {
-        originalRequest.headers.Authorization = `Bearer ${refreshedToken}`;
+    if (
+      apiError.status !== 401 ||
+      !originalRequest?.url?.startsWith('/admin/') ||
+      !originalRequest.session ||
+      originalRequest.session !== getSessionIdentity()
+    ) {
+      return Promise.reject(apiError);
+    }
+    if (!originalRequest.__authRetry) {
+      const token = getAuthToken();
+      const alreadyRefreshed = token && originalRequest.headers.Authorization !== `Bearer ${token}`;
+      if (alreadyRefreshed || (await refreshAuthToken())) {
+        originalRequest.__authRetry = true;
         return apiClient.request(originalRequest);
       }
     }
-    if (apiError.status === 401) {
+    if (originalRequest.session === getSessionIdentity()) {
       clearAuthToken();
       redirectAdminToLogin();
     }
@@ -70,6 +82,7 @@ apiClient.interceptors.response.use(
 
 interface RetriableRequestConfig extends InternalAxiosRequestConfig {
   __authRetry?: boolean;
+  session?: string | null;
 }
 
 function toApiRequestError(error: AxiosError<{ error?: string; message?: string }>) {
@@ -91,27 +104,32 @@ function redirectAdminToLogin() {
   window.location.replace(`/admin/login?redirect=${redirect}`);
 }
 
-function isAuthRefreshRequest(config: InternalAxiosRequestConfig) {
-  return String(config.url ?? '').includes('/auth/refresh');
-}
-
 async function refreshAuthToken() {
   const refreshToken = getRefreshToken();
-  if (!refreshToken) return null;
+  const session = getSessionIdentity();
+  if (!refreshToken || !session) return null;
+  if (pendingRefresh?.token === refreshToken) return pendingRefresh.result;
 
-  if (!refreshTokenRequest) {
-    refreshTokenRequest = refreshClient.post<{ token: string; refreshToken: string }>('/auth/refresh', {
+  const result = refreshClient
+    .post<{ token: string; refreshToken: string }>('/auth/refresh', {
       refreshToken,
-    }).then((response) => {
-      setAuthToken(response.data.token);
-      setRefreshToken(response.data.refreshToken);
-      return response.data.token;
-    }).catch(() => null).finally(() => {
-      refreshTokenRequest = null;
+    })
+    .then(({ data }) => {
+      if (session !== getSessionIdentity()) return null;
+      if (refreshToken === getRefreshToken()) saveTokens(data.token, data.refreshToken);
+      return getAuthToken();
+    })
+    .catch(() =>
+      session === getSessionIdentity() && refreshToken !== getRefreshToken()
+        ? getAuthToken()
+        : null,
+    )
+    .finally(() => {
+      if (pendingRefresh?.result === result) pendingRefresh = undefined;
     });
-  }
 
-  return refreshTokenRequest;
+  pendingRefresh = { token: refreshToken, result };
+  return result;
 }
 
 export async function apiGet<T>(path: string): Promise<T> {
@@ -139,5 +157,4 @@ export async function apiDelete<T>(path: string): Promise<T> {
   return response.data;
 }
 
-export { ApiRequestError, apiClient };
-export type { ApiError };
+export { apiClient };

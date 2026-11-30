@@ -73,7 +73,7 @@ func main() {
 		Secret:     cfg.JWTSecret,
 		Finder:     userFinder,
 		Attempts:   queries,
-		Codes:      queries,
+		Codes:      auth.NewEmailCodeStore(db),
 		Sender:     emailSender,
 		DevLog:     codeLogger,
 		MFAEnabled: cfg.LoginMFAEnabled,
@@ -132,7 +132,7 @@ func main() {
 			httpapi.WithLogger(logger),
 			httpapi.WithLoginHandler(auth.NewLoginHandler(loginDeps)),
 			httpapi.WithMFAHandlers(auth.NewMFAVerifyHandler(loginDeps), auth.NewMFAResendHandler(loginDeps)),
-			httpapi.WithRefreshHandler(auth.NewRefreshHandler(cfg.JWTSecret)),
+			httpapi.WithRefreshHandler(auth.NewRefreshHandler(cfg.JWTSecret, queries)),
 			httpapi.WithPublicTrafficLimits(httpapi.PublicTrafficLimits{
 				ReadRatePerSecond:   cfg.PublicReadRatePerSecond,
 				ReadBurst:           cfg.PublicReadBurst,

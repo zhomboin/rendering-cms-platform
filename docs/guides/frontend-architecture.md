@@ -35,6 +35,7 @@ frontend/
       assets.ts
       uploadLimits.ts
       albums.ts
+      mcp.ts
       postbridge.ts
     app/
       ErrorBoundary.tsx
@@ -48,6 +49,7 @@ frontend/
       albums/AlbumPhotosPage.tsx
       albums/AlbumPhotoUpload.tsx
       articles/ArticleEditorPage.tsx
+      articles/ArticleRevisionDrawer.tsx
       articles/ArticleImageDialog.tsx
       articles/ArticleImageLibrary.tsx
       articles/ArticleImageLibrary.css
@@ -61,6 +63,8 @@ frontend/
       assets/AssetsPage.tsx
       auth/LoginPage.tsx
       dashboard/DashboardPage.tsx
+      mcp/McpPage.tsx
+      postbridge/PostBridgePage.tsx
     markdown/                 # 受控解析核心与契约摘要
     routes/
       index.tsx
@@ -83,6 +87,7 @@ frontend/
 
 - 页面可以导入 `src/api/`、`src/layouts/`、`src/components/` 和自身目录内的局部组件。
 - 页面不得导入其他页面目录内的私有组件或工具。
+- 修订抽屉读取版本列表与详情，显示差异并把选定版本载入编辑器。长正文超出逐行比较上限时仍可载入和手动保存。
 - 文章插图由 ArticleImageDialog 管理弹窗来源与选择；ArticleImageLibrary 维护图库读取及筛选，articleImageUtils 负责地址过滤、去重、Markdown 编排和选区插入；编辑器只接收插入结果。业务边界见 [文章插图](article-images.md)。
 - `src/api/client.ts` 只能被 `src/api/*.ts` 调用，页面不得直接导入。
 - `src/app/` 可以导入 `src/routes/` 和全局 provider，不导入具体页面内部实现。
@@ -91,8 +96,9 @@ frontend/
 ## API 规则
 
 - axios 实例、base URL、超时、凭据、请求拦截器和响应拦截器统一放在 `src/api/client.ts`。
-- 登录 token 存取统一放在 `src/api/auth-token.ts`。
+- 登录凭据按会话保存。路由在请求数据前检查登录态，覆盖后台壳层与独立阅读页。不同标签同步退出或切换账号，每个会话使用自己的查询缓存。存取和订阅入口在 `src/api/auth-token.ts`。
 - 登录接口返回可辨识联合：直接成功返回 `token`/`refreshToken`/`user`，需要邮箱验证码时返回 `mfaRequired`/`challengeToken`；登录页为同页两步表单（密码 → 验证码），验证码通过 `verifyLoginCode` 完成登录后才写入 token。
+- 编辑器按登录账号及文章分别暂存草稿。重新登录同一账号可以继续编辑，无法识别账号或浏览器暂存失败时，本页仍保留输入；发生版本冲突时先由用户确认。
 - 三个上传入口共用 uploadLimits.ts 的大小策略：图片 50MB、其它允许文件 20MB，超限或空文件在请求前拒绝。
 - 相册上传的进度与取消信号由 albums.ts 封装；资源和文章插图的直传进度由 assets.ts 封装。各入口维护逐文件状态，共用 UploadProgressList 展示传输、处理和结果。
 - 各页面用到的具体 API 必须按领域放在 `src/api/` 下，例如 `articles.ts`、`assets.ts`。

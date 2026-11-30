@@ -288,11 +288,10 @@ func parsePagination(r *http.Request, defaultLimit int) (pageParams, bool) {
 
 // pageOffset 计算偏移并拦截整型溢出；页码超出 int32 偏移范围时视为越界页（返回空数据）。
 func pageOffset(page int, limit int) (int, bool) {
-	offset := (page - 1) * limit
-	if page < 1 || limit < 1 || offset > math.MaxInt32 {
+	if page < 1 || limit < 1 || page-1 > math.MaxInt32/limit {
 		return 0, false
 	}
-	return offset, true
+	return (page - 1) * limit, true
 }
 
 func pageEnvelope(data interface{}, page int, limit int, total int) map[string]interface{} {

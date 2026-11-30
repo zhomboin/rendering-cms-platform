@@ -5,6 +5,7 @@ package imaging
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"image/jpeg"
 	"image/png"
@@ -43,6 +44,18 @@ func isWebP(data []byte) bool {
 		string(data[8:12]) == "WEBP"
 }
 
+// webpContainer 限制解析和存储的范围，RIFF 长度不含最初八字节。
+func webpContainer(data []byte) ([]byte, bool) {
+	if !isWebP(data) {
+		return nil, false
+	}
+	length := uint64(binary.LittleEndian.Uint32(data[4:8]))
+	if length < 4 || length > uint64(len(data)-8) {
+		return nil, false
+	}
+	return data[:8+int(length)], true
+}
+
 // Dimensions 返回图片的像素尺寸，与实际像素一致，作为接口的权威值。
 func Dimensions(data []byte) (int, int, error) {
 	contentType, ok := Sniff(data)
@@ -71,7 +84,11 @@ func Dimensions(data []byte) (int, int, error) {
 
 // webpDimensions 按 RIFF chunk 结构解析：优先 VP8X 画布尺寸，
 // 否则解析首个 VP8（有损）或 VP8L（无损）帧头。
-func webpDimensions(data []byte) (int, int, error) {
+func webpDimensions(input []byte) (int, int, error) {
+	data, ok := webpContainer(input)
+	if !ok {
+		return 0, 0, ErrCorrupted
+	}
 	width, height := 0, 0
 	found := false
 	pos := 12

@@ -151,13 +151,13 @@ S3_ASSET_FILE_PREFIX=assets
 - `POSTGRES_PASSWORD` 必须使用强密码；如果密码包含特殊字符，`DATABASE_URL` 中的密码段必须 URL 编码。
 - `DATABASE_URL` 在容器网络内连接 `postgres:5432`，不要写成 `127.0.0.1`。
 - 生产 Compose 固定 `APP_ENV=production`。`DEV_BOOTSTRAP_ADMIN` 设为 `false`，开启时后端拒绝启动。
-- `JWT_SECRET` 至少 32 字符，生产环境不得使用示例值。
+- 生产启动会拒绝少于 32 个字符的 `JWT_SECRET` 及模板示例值。发布前核对已使用独立随机密钥。
 - `FRONTEND_ORIGINS` 使用生产访问域名；多个来源使用英文逗号分隔。
 - `VITE_API_BASE` 保持 `/api/v1`，让浏览器走同域 API 反代。
 - `PUBLIC_*` 是 Go 服务的第二层保护。搜索默认额度低于普通文章读取；调整时应结合 Nginx `429`、应用 `429/503`、数据库 P95 和连接池使用率，不得直接取消硬客户端状态上限。
 - 后端每天本地时间 `00:15` 清理文章修订，默认保留最近 20 个快照及第 1 个版本。生产 Compose 未传入 `ARTICLE_LOG_RETENTION_LIMIT`，仅编辑 `production.env` 不会改变保留数量。
 - `LOG_RETENTION_DAYS` 是后端按日日志文件（`backend_logs` 卷内）的保留天数，默认 `30`。后端在切换新一天日志文件时自动删除更早的文件；设为 `0` 或非法值时使用默认值。容器 stdout/stderr 日志由 Compose 统一限制为每容器 `10m × 3` 份，无需配置。
-- `S3_ENDPOINT` 使用 R2 S3 API 端点，不要填写 R2 公开访问自定义域名。
+- `S3_ENDPOINT` 使用浏览器可访问的 R2 S3 API 端点。`S3_INTERNAL_ENDPOINT` 可为后端代理读写指定同一存储桶的内网入口；留空时两者共用 `S3_ENDPOINT`。
 - `S3_PUBLIC_BASE_URL` 使用图片公开访问域名，和 `S3_ENDPOINT` 分开配置；文章正文图片会使用该 URL。
 - `S3_REGION` 使用 `auto`。
 - `S3_USE_PATH_STYLE` 生产环境固定为 `false`，让 AWS SDK 使用 R2 需要的虚拟主机风格寻址。

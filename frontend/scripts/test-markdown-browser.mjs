@@ -41,9 +41,13 @@ const source = [
 async function setup(t, route, body = source, viewport = { width: 1440, height: 1000 }) {
   const context = await browser.newContext({ viewport });
   t.after(() => context.close());
-  await context.addInitScript(() =>
-    localStorage.setItem('rendering-cms-token', 'markdown-fixture'),
-  );
+  await context.addInitScript(() => {
+    localStorage.setItem('rendering-cms-token', 'markdown-fixture');
+    localStorage.setItem(
+      'rendering-cms-user',
+      JSON.stringify({ userId: 'markdown-editor', role: 'editor' }),
+    );
+  });
   await context.route('**/api/v1/**', (request) =>
     request.fulfill({
       json: [
@@ -157,4 +161,39 @@ test('错误预览不执行表达式，修正后不会保留旧错误', async (t
   await page.locator('[data-article-body-editor]').fill('#### 修正后的标题');
   await page.locator('.mdx-preview__body h4').waitFor();
   assert.equal(await page.getByText('正文解析失败', { exact: true }).count(), 0);
+});
+
+test('浏览器暂存失败时，版本冲突后仍保留本页输入', async (t) => {
+  const page = await setup(t, 'edit');
+  const editor = page.locator('[data-article-body-editor]');
+  await editor.waitFor();
+  await page.evaluate(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith('rendering-cms-article-editor-draft:')) throw new Error('没有可用空间');
+      return write.call(this, key, value);
+    };
+  });
+  await editor.fill('未保存的修改');
+  await page.route('**/api/v1/admin/articles**', (route) => {
+    if (route.request().method() === 'PATCH')
+      return route.fulfill({ status: 409, json: { error: '版本已变化' } });
+    return route.fulfill({
+      json: [
+        {
+          articleId: 'markdown-fixture',
+          articleName: 'markdown-fixture',
+          slug: 'abc123',
+          title: '新版本',
+          status: 'draft',
+          version: 2,
+          bodyMdx: '云端稿',
+          tags: [],
+        },
+      ],
+    });
+  });
+  await page.getByRole('button', { name: '保存草稿' }).click();
+  await page.getByText('服务器已有新版本，本地修改已保留').waitFor();
+  assert.equal(await editor.inputValue(), '未保存的修改');
 });

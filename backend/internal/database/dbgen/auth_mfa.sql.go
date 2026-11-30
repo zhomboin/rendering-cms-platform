@@ -15,7 +15,7 @@ const claimLoginEmailCode = `-- name: ClaimLoginEmailCode :execrows
 update login_email_codes
 set used_at = now()
 where code_id = $1
-  and used_at is null
+  and used_at is null and expires_at > clock_timestamp()
 `
 
 func (q *Queries) ClaimLoginEmailCode(ctx context.Context, codeID pgtype.UUID) (int64, error) {
@@ -109,17 +109,26 @@ func (q *Queries) CreateLoginEmailCode(ctx context.Context, arg CreateLoginEmail
 	return i, err
 }
 
-const getLatestActiveLoginEmailCode = `-- name: GetLatestActiveLoginEmailCode :one
+const expireLoginEmailCodes = `-- name: ExpireLoginEmailCodes :exec
+update login_email_codes set used_at = now()
+where email = $1 and used_at is null and expires_at > now()
+`
+
+func (q *Queries) ExpireLoginEmailCodes(ctx context.Context, email string) error {
+	_, err := q.db.Exec(ctx, expireLoginEmailCodes, email)
+	return err
+}
+
+const getLatestLoginEmailCode = `-- name: GetLatestLoginEmailCode :one
 select code_id, user_id, email, code_hash, expires_at, attempts, used_at, created_at
 from login_email_codes
 where email = $1
-  and used_at is null
 order by created_at desc, code_id desc
 limit 1
 `
 
-func (q *Queries) GetLatestActiveLoginEmailCode(ctx context.Context, email string) (LoginEmailCode, error) {
-	row := q.db.QueryRow(ctx, getLatestActiveLoginEmailCode, email)
+func (q *Queries) GetLatestLoginEmailCode(ctx context.Context, email string) (LoginEmailCode, error) {
+	row := q.db.QueryRow(ctx, getLatestLoginEmailCode, email)
 	var i LoginEmailCode
 	err := row.Scan(
 		&i.CodeID,
@@ -165,6 +174,17 @@ func (q *Queries) ListRecentLoginAttemptOutcomes(ctx context.Context, arg ListRe
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockLoginCodeUser = `-- name: LockLoginCodeUser :one
+select user_id from users where user_id = $1 for update nowait
+`
+
+func (q *Queries) LockLoginCodeUser(ctx context.Context, userID pgtype.UUID) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockLoginCodeUser, userID)
+	var user_id pgtype.UUID
+	err := row.Scan(&user_id)
+	return user_id, err
 }
 
 const updateUserLastLoginIPHash = `-- name: UpdateUserLastLoginIPHash :exec

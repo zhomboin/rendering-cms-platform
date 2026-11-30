@@ -107,6 +107,7 @@ Content-Type: application/json
 - `200 OK`：验证码校验通过，登录完成，响应结构与登录成功一致。
 - `400 Bad Request`：请求体格式不正确或 `challengeToken`、`code` 为空。
 - `401 Unauthorized`：验证码错误、已过期、尝试次数用尽或已使用；`challengeToken` 无效或已过期时返回 `登录验证已失效，请重新登录`。
+- `429 Too Many Requests`：账号或来源处于登录锁定期。
 - `500 Internal Server Error`：登录安全检查或令牌生成失败。
 
 ## 邮箱验证码重发
@@ -137,7 +138,7 @@ Content-Type: application/json
 - `200 OK`：旧验证码已作废，新验证码已发送，`expiresIn` 为新验证码有效秒数。
 - `400 Bad Request`：请求体格式不正确或 `challengeToken` 为空。
 - `401 Unauthorized`：`challengeToken` 无效或已过期。
-- `429 Too Many Requests`：距上次发送不足 60 秒，或该邮箱一小时内发送数量达到上限（5 封）。
+- `429 Too Many Requests`：账号或来源处于锁定期、当前账号正在发码、距上次发送不足 60 秒，或该邮箱一小时内已发送 5 封。
 - `500 Internal Server Error`：验证码邮件发送或登录安全检查失败。
 
 ## 刷新登录态
@@ -168,9 +169,9 @@ Content-Type: application/json
 
 - `200 OK`：刷新成功，前端应使用响应中的新 `token` 和 `refreshToken` 覆盖本地旧值。
 - `400 Bad Request`：请求体格式不正确或 `refreshToken` 为空。
-- `401 Unauthorized`：`refreshToken` 无效或已过期。
-- `403 Forbidden`：用户角色不允许访问后台。
-- `500 Internal Server Error`：令牌生成失败。
+- `401 Unauthorized`：刷新令牌无效、已过期，或账户已删除。
+- `403 Forbidden`：账户角色已变更或不再拥有后台权限，须重新登录。
+- `500 Internal Server Error`：账户查询或令牌生成失败。
 
 ## 登录安全规则
 
@@ -180,7 +181,7 @@ Content-Type: application/json
 - 15 分钟内失败 10 次及以上，锁定 15 分钟。
 - 1 小时内失败 20 次及以上，锁定 1 天。
 - 多档规则同时命中时使用最长锁定结果。
-- 锁定期间返回 `429 Too Many Requests`，不校验密码。
+- 从触发该档规则的失败时刻起计算锁定期。期间密码登录、验证码校验和重发均返回 `429 Too Many Requests`。
 - 失败登录统一返回 `邮箱或密码错误`，避免枚举账号。
 - 不保存原始 IP 地址，只保存 IP 哈希。
 
@@ -191,7 +192,7 @@ Content-Type: application/json
 - 验证码为 6 位随机数字，有效期 10 分钟，仅可使用一次。
 - 验证码不以明文存储，数据库保存 `sha256(JWT_SECRET + ":" + code)` 哈希。
 - 单个验证码最多允许 5 次校验尝试，超限后作废；尝试次数以数据库原子递增方式消耗，并发请求无法绕过上限。
-- 验证码发送间隔 60 秒，每邮箱每小时最多发送 5 封：重发接口在间隔内返回 429；登录路径在间隔内命中风险条件时复用现有验证码（重新返回挑战响应，不重复发信）。重发成功会作废旧验证码。
+- 同一账户的发码请求串行处理，发送间隔 60 秒，每邮箱每小时最多 5 封。间隔内重发返回 429；密码登录可复用仍有效的最新验证码。新码投递并提交成功后，旧码永久失效。投递失败时原码可继续使用，失败的发送不占配额。
 - 验证码挑战通过短期 `challengeToken`（JWT，`tokenType` 为 `mfa_challenge`，有效期 10 分钟，`subject` 为登录邮箱）绑定到密码验证成功的会话，校验和重发接口不接受没有挑战令牌的请求，防止对任意邮箱爆破验证码或借接口发送垃圾邮件。
 - 验证码校验失败统一返回 `验证码错误或已过期`，不区分错误类型，避免探测。
 - 验证码猜错会以失败原因 `mfa_invalid_code` 计入 `login_attempts`，与密码失败共享三级锁定规则，防止持正确密码的攻击者无限轮换验证码爆破。
@@ -212,6 +213,7 @@ token 规则：
 - 签名密钥来自 `JWT_SECRET`。
 - access token 有效期默认为 2 小时。
 - refresh token 有效期默认为 7 天，仅用于 `/api/v1/auth/refresh`，不能访问后台 API。
+- 刷新时按用户 ID 核对数据库中的当前角色，角色变更后须重新登录。已签发的访问令牌按原到期时间失效。
 - token claims 必须包含 `userId`、`role` 和 `tokenType`。
 - `tokenType` 为 `mfa_challenge` 的令牌仅用于验证码校验与重发，不能访问后台 API，也不能当作 access 或 refresh token 使用。
 - 允许访问后台 API 的角色为 `admin` 和 `editor`。

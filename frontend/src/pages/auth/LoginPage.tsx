@@ -6,9 +6,7 @@ import {
   isLoginMFAChallenge,
   loginAdmin,
   resendLoginCode,
-  setAuthToken,
-  setAuthUser,
-  setRefreshToken,
+  startSession,
   verifyLoginCode,
 } from '../../api/auth';
 import type { LoginRequest, LoginResponse } from '../../api/auth';
@@ -56,9 +54,7 @@ function LoginForm() {
   }, [resendCooldown]);
 
   const applyLogin = (response: LoginResponse) => {
-    setAuthToken(response.token);
-    setRefreshToken(response.refreshToken);
-    setAuthUser(response.user);
+    startSession(response.token, response.refreshToken, response.user);
     void message.success('登录成功');
     navigate(redirectTo, { replace: true });
   };

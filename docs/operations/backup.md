@@ -4,7 +4,7 @@
 
 ## 备份时机
 
-- 已启用自动部署时，`deploy/auto-deploy.sh` 在每次发布执行 migration 前自动备份到 `/var/lib/rendering-cms/backups/`（保留最近 14 份），无需人工干预。
+- 已启用自动部署时，`deploy/auto-deploy.sh` 在每次发布执行 migration 前自动备份到 `/var/lib/rendering-cms/backups/`。导出、权限及完整性校验成功后，备份才进入正式文件列表，默认保留最近 14 份。
 - 每次生产 migration 前必须备份 PostgreSQL（自动部署已内置，手动发布勿跳过）。
 - 每次大版本发布前必须备份 PostgreSQL。
 - 手动修改生产数据前必须备份 PostgreSQL。

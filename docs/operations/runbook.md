@@ -11,7 +11,7 @@
 - CMS 生产入口端口：Go API 默认绑定 `127.0.0.1:3001`。
 - 对象存储：生产使用 Cloudflare R2，后端通过 R2 S3 API 生成预签名上传和下载 URL。
 - 公网 HTTPS：由系统 Nginx 提供 CMS 静态页面，博客和 CMS API 分别转发到 `127.0.0.1:3000` 和 `127.0.0.1:3001`。
-- 备份目录：自动部署环境使用 `/var/lib/rendering-cms/backups/`；未启用自动部署时使用应用目录下的 `backups/`。均不得提交到 Git。
+- 备份目录：自动部署环境使用 `/var/lib/rendering-cms/backups/`；手工备份也写入此目录，见[备份流程](backup.md)。
 
 ## 生产访问入口
 
@@ -46,7 +46,7 @@ df -h
 
 生产数据库和后端使用 Docker 部署，`/etc/rendering-cms/production.env` 中的 `DATABASE_URL` 默认指向 `postgres:5432`。该主机名只在 Docker 网络内可解析，因此不要在宿主机直接执行 `go run ./cmd/import-mdx -database-url "$DATABASE_URL"`。
 
-先 dry-run 检查 Rendering 博客文章能否解析：
+先 dry-run 检查 Rendering 博客文章能否解析。此步骤只读源码和文章目录，无需提供生产数据库配置。
 
 ```bash
 cd /opt/rendering-cms-platform
@@ -55,7 +55,7 @@ bash scripts/ops/import-mdx.sh \
   --dry-run
 ```
 
-确认输出无异常后执行正式导入：
+确认输出及数据库备份后，按批准范围执行正式导入。脚本通过 Compose 读取生产配置，只将数据库连接串通过环境变量传入导入容器。
 
 ```bash
 cd /opt/rendering-cms-platform
@@ -69,7 +69,7 @@ bash scripts/ops/import-mdx.sh \
 cd /opt/rendering-cms-platform
 bash scripts/ops/import-mdx.sh \
   --source /srv/rendering/content/posts \
-  --author-email admin@rendering.me
+  --author-email admin@example.invalid
 ```
 
 导入完成后验证文章接口：

@@ -7,7 +7,7 @@ COMPOSE_FILE="$ROOT_DIR/scripts/env/docker-compose.dev.yml"
 
 if [ ! -f "$ENV_FILE" ]; then
   echo "Missing .env. Create it with:"
-  echo "cp scripts/env/dev.env.example .env"
+  echo "python3 scripts/env/init-dev-env.py"
   exit 1
 fi
 

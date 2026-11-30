@@ -77,7 +77,7 @@ Content-Type: application/json
     "filename": "diagram.webp",
     "contentType": "image/webp",
     "byteSize": 384000,
-    "publicUrl": null,
+    "publicUrl": "https://files.example.com/blog/2026/04/example.webp",
     "createdBy": "uuid",
     "createdAt": "2026-04-30T00:00:00Z",
     "status": "active",
@@ -94,13 +94,13 @@ Content-Type: application/json
 
 说明：
 
-- 前端在申请上传地址前校验大小；后端按图片 50MB、其它允许文件 20MB 校验文件名、类型和大小，再写入 `assets` 记录。
+- 前端在申请上传地址前校验大小；后端按图片 50MB、其它允许文件 20MB 校验文件名、类型和大小，签名成功后写入 `assets` 记录。
 - 客户端使用返回的 `uploadUrl` 和 `headers` 直接上传到对象存储。
 - 预签名 PUT URL 绑定 `Content-Type` 和 `Content-Length`；客户端上传的实际内容长度必须与申请 URL 时的 `byteSize` 一致，否则对象存储应拒绝请求；实际字节数受对应文件类型上限约束。
 - 生产环境对象存储为 Cloudflare R2，`uploadUrl` 会指向 R2 S3 API 端点；前端无需感知具体供应商。
 - R2 bucket 必须配置 CORS，允许后台前端来源使用 `PUT` 并携带 `Content-Type` 和浏览器自动发送的 `Content-Length`。
 - `usage` 可选，默认为 `asset-file`；文章编辑器上传正文图片时传 `blog-image`。
-- `blog-image` 会按 `S3_BLOG_IMAGE_PREFIX/YYYY/MM/<uuid>.<ext>` 生成对象 key，并返回 `publicUrl`。
+- `blog-image` 会按 `S3_BLOG_IMAGE_PREFIX/YYYY/MM/<uuid>.<ext>` 生成对象 key，并返回 `publicUrl`。未配置 `S3_PUBLIC_BASE_URL` 时返回 503，签名失败返回 500，两种情况都不会创建资源记录。
 - 普通资源上传按 `S3_ASSET_FILE_PREFIX/YYYY/MM/<uuid>.<ext>` 生成对象 key，默认不返回公开 URL，通过下载预签名 URL 访问。
 
 ## 申请预签名下载 URL

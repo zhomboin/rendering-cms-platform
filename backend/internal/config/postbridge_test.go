@@ -8,7 +8,7 @@ import (
 )
 
 func TestLoadPostBridgeOptionalAndReadsSecretFile(t *testing.T) {
-	t.Setenv("JWT_SECRET", "test-only")
+	t.Setenv("JWT_SECRET", "synthetic-configuration-test-secret")
 	t.Setenv("POSTBRIDGE_ORIGIN", "")
 	cfg, err := Load()
 	if err != nil || cfg.PostBridge.Origin != "" {
@@ -42,7 +42,7 @@ func TestLoadPostBridgeOptionalAndReadsSecretFile(t *testing.T) {
 }
 
 func TestLoadPostBridgeDoesNotExposeSecretFilePath(t *testing.T) {
-	t.Setenv("JWT_SECRET", "test-only")
+	t.Setenv("JWT_SECRET", "synthetic-configuration-test-secret")
 	t.Setenv("POSTBRIDGE_ORIGIN", "https://bridge.example")
 	file := filepath.Join(t.TempDir(), "missing-secret")
 	t.Setenv("POSTBRIDGE_CLIENT_SECRET_FILE", file)

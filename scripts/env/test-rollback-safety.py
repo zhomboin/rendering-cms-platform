@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class RollbackSafetyTest(unittest.TestCase):
-    def run_restore(self, compressed, fail):
+    def run_restore(self, compressed, fail, *, empty=False, corrupt=False):
         scratch = ROOT / "temp"
         scratch.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="restore-test-", dir=scratch) as temp:
@@ -30,7 +30,11 @@ class RollbackSafetyTest(unittest.TestCase):
             state.write_text(initial)
             backup = base / ("backup.sql.gz" if compressed else "backup.sql")
             data = b"select 1;\nselect invalid_sql;\n" if fail else b"select 1;\n"
+            if empty:
+                data = b""
             backup.write_bytes(gzip.compress(data) if compressed else data)
+            if corrupt:
+                backup.write_bytes(backup.read_bytes()[:-1])
             scripts = {
                 "git": """#!/usr/bin/env python3
 import sys
@@ -102,6 +106,11 @@ sys.exit(0)
                 except ProcessLookupError:
                     pass
                 process.wait(timeout=10)
+            if empty or corrupt:
+                self.assertNotEqual(process.returncode, 0, output.decode())
+                self.assertFalse((base / "calls").exists(), "预检失败时不应调用 Docker")
+                self.assertEqual(state.read_text(), initial)
+                return
             calls = [json.loads(line) for line in (base / "calls").read_text().splitlines()]
             commands = [args[5:] for args in calls]
             if fail:
@@ -121,6 +130,14 @@ sys.exit(0)
                 self.assertIn("ON_ERROR_STOP=1", restores[0])
                 self.assertIn("--single-transaction", restores[0])
                 self.assertIn("--file=-", restores[0])
+
+    def test_empty_backup_leaves_services_and_database_untouched(self):
+        for compressed in (False, True):
+            with self.subTest(compressed=compressed):
+                self.run_restore(compressed, False, empty=True)
+
+    def test_corrupt_gzip_leaves_services_and_database_untouched(self):
+        self.run_restore(True, False, corrupt=True)
 
     def test_sql_error_blocks_start_and_success_state(self):
         for compressed in (False, True):

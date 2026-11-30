@@ -55,12 +55,14 @@ if [ "$SERVICE_USER" != "root" ]; then
   fi
 fi
 
+SERVICE_GROUP=$(id -gn "$SERVICE_USER")
+
 log "1/6 创建目录布局……"
 install -d -m 0750 "$CONFIG_DIR" "$LOG_DIR" "$STATE_DIR"
 install -d -m 0700 "$BACKUP_DIR"
 install -d -m 0755 "$LOCK_DIR"
 if [ "$SERVICE_USER" != "root" ]; then
-  chown "$SERVICE_USER:$SERVICE_USER" "$CONFIG_DIR" "$LOG_DIR" "$STATE_DIR" "$BACKUP_DIR" "$LOCK_DIR"
+  chown "$SERVICE_USER:$SERVICE_GROUP" "$CONFIG_DIR" "$LOG_DIR" "$STATE_DIR" "$BACKUP_DIR" "$LOCK_DIR"
 fi
 
 log "2/6 安装环境配置到 $CONFIG_DIR ……"
@@ -73,9 +75,13 @@ elif [ ! -f "$CONFIG_DIR/production.env" ]; then
   log "  警告：已从模板生成 $CONFIG_DIR/production.env，请先填入真实生产配置！"
 fi
 if [ ! -f "$CONFIG_DIR/deploy.env" ]; then
-  install -m 0644 "$SCRIPT_DIR/auto-deploy.env.example" "$CONFIG_DIR/deploy.env"
+  install -m 0600 "$SCRIPT_DIR/auto-deploy.env.example" "$CONFIG_DIR/deploy.env"
   log "  已安装 $CONFIG_DIR/deploy.env（可选调整项见文件内注释）"
 fi
+
+# 环境文件仅由实际运行发布的账号读取，已有文件也要与 --user 对齐。
+chmod 0600 "$CONFIG_DIR/production.env" "$CONFIG_DIR/deploy.env"
+chown "$SERVICE_USER:$SERVICE_GROUP" "$CONFIG_DIR/production.env" "$CONFIG_DIR/deploy.env"
 
 log "3/6 生成 systemd 单元到 /etc/systemd/system/ ……"
 # systemd 单元只存在于服务器上（/etc/systemd/system/），代码仓库不保存单元文件；
@@ -94,8 +100,9 @@ Type=oneshot
 # 默认以 root 运行；Git 操作由 auto-deploy.sh 自动降权到仓库属主执行。
 # 如需专用用户，用 deploy/setup.sh --user <name> 重新生成本单元。
 User=$SERVICE_USER
-Group=$SERVICE_USER
-ExecStart=$APP_DIR/deploy/auto-deploy.sh
+Group=$SERVICE_GROUP
+Environment="APP_DIR=$APP_DIR"
+ExecStart="$APP_DIR/deploy/auto-deploy.sh"
 # 单次部署（构建镜像 + migration + 健康检查）的最长允许时间
 TimeoutStartSec=30min
 Nice=5
@@ -132,13 +139,16 @@ fi
 
 log "5/6 校验 production.env ……"
 ENV_READY=true
-if grep -q 'replace-with' "$CONFIG_DIR/production.env" || grep -q '<[a-z-]*>' "$CONFIG_DIR/production.env"; then
+if grep -Eq '^[[:space:]]*[^#[:space:]][^=]*=.*(replace-with|<[^>]+>)' "$CONFIG_DIR/production.env"; then
   ENV_READY=false
   log "  警告：$CONFIG_DIR/production.env 仍包含占位值，暂不启用自动部署。"
   log "  请编辑该文件填入真实配置，然后执行："
   log "    sudo systemctl enable --now $SERVICE_NAME.timer"
+elif ! docker compose --env-file "$CONFIG_DIR/production.env" -f "$APP_DIR/deploy/docker-compose.prod.yml" config --quiet; then
+  ENV_READY=false
+  log "  生产 Compose 配置未通过，暂不启用自动部署。"
 else
-  log "  配置看起来已就绪。"
+  log "  Compose 配置通过校验。"
 fi
 
 log "6/6 启用定时部署……"
@@ -152,16 +162,15 @@ fi
 # 校验 Git 拉取凭据：以仓库属主身份做一次只读探测
 REPO_OWNER="$(stat -c '%U' "$APP_DIR")"
 log "检查 Git 远端访问（以 $REPO_OWNER 身份）……"
-GIT_REMOTE="$(git -C "$APP_DIR" remote | head -n 1)"
-GIT_BRANCH="$(git -C "$APP_DIR" rev-parse --abbrev-ref HEAD)"
-if [ "$REPO_OWNER" = "root" ]; then
-  git -C "$APP_DIR" ls-remote --heads "$GIT_REMOTE" >/dev/null 2>&1 \
-    && log "  Git 远端访问正常（$GIT_REMOTE）。" \
-    || log "  警告：root 无法访问 $GIT_REMOTE，请配置 deploy key 或改用仓库属主运行服务。"
+repo_git=(git -C "$APP_DIR")
+if [[ "$REPO_OWNER" != root ]]; then
+  repo_git=(runuser -u "$REPO_OWNER" -- "${repo_git[@]}")
+fi
+GIT_REMOTE=$("${repo_git[@]}" remote | sed -n '1p')
+if [[ -n "$GIT_REMOTE" ]] && "${repo_git[@]}" ls-remote --heads "$GIT_REMOTE" >/dev/null 2>&1; then
+  log "  Git 远端访问正常（$GIT_REMOTE，用户 $REPO_OWNER）。"
 else
-  runuser -u "$REPO_OWNER" -- git -C "$APP_DIR" ls-remote --heads "$GIT_REMOTE" >/dev/null 2>&1 \
-    && log "  Git 远端访问正常（$GIT_REMOTE，用户 $REPO_OWNER）。" \
-    || log "  警告：用户 $REPO_OWNER 无法访问 $GIT_REMOTE，请为其配置 SSH deploy key。"
+  log "  警告：仓库属主无法访问 Git 远端，请检查远端地址和 deploy key。"
 fi
 
 log "完成。常用命令："

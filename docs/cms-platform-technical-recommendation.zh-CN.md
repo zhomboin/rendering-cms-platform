@@ -62,6 +62,10 @@ Go 工具链以模块和构建镜像中的固定版本为准。部署配置具�
 
 容量、真实代理与跨仓库验收见 [当前任务清单](plans/current-tasks.md)。
 
+## AI 接入
+
+管理员可为每条 MCP 连接配置文章与相册工具、读取范围和指定相册追加权限。工具调用复核授权，私有文章不对连接开放。服务设置、工具清单和操作记录见 [MCP 接口](apis/article-mcp.md)。
+
 ## PostBridge 分发
 
 CMS 后端单向调用 PostBridge，负责来源授权、内容快照、待发事件和分发记录。PostBridge 确认平台稿并把内容保存到获授权的 CSDN 账号草稿箱。契约见 [PostBridge API](apis/postbridge.md)。

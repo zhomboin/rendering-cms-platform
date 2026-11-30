@@ -12,11 +12,17 @@ insert into login_email_codes (
 )
 returning code_id, user_id, email, code_hash, expires_at, attempts, used_at, created_at;
 
--- name: GetLatestActiveLoginEmailCode :one
+-- name: LockLoginCodeUser :one
+select user_id from users where user_id = $1 for update nowait;
+
+-- name: ExpireLoginEmailCodes :exec
+update login_email_codes set used_at = now()
+where email = $1 and used_at is null and expires_at > now();
+
+-- name: GetLatestLoginEmailCode :one
 select code_id, user_id, email, code_hash, expires_at, attempts, used_at, created_at
 from login_email_codes
 where email = sqlc.arg(email)
-  and used_at is null
 order by created_at desc, code_id desc
 limit 1;
 
@@ -32,7 +38,7 @@ returning attempts;
 update login_email_codes
 set used_at = now()
 where code_id = sqlc.arg(code_id)
-  and used_at is null;
+  and used_at is null and expires_at > clock_timestamp();
 
 -- name: CountRecentLoginEmailCodes :one
 select count(*)

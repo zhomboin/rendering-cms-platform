@@ -14,7 +14,7 @@
 | 完整发布 | 两套正式入口依次完成依赖、构建、启动、健康与发布状态检查 |
 | 静态页面 | 按[前端交付](static-frontend.md)核对站点配置、当前版本目录、源站页面和 JS、API、MCP 发现、旧分块与容器清退 |
 | 回退准备 | 保存代码、配置、数据库快照及可用产物；核对回退命令和数据兼容性 |
-| 定时器 | 已在生产启用并核对定时触发，见[自动部署](auto-deploy.md#触发机制)。受控发布结束后核对运行状态 |
+| 定时器 | 参考[已记录的定时触发结果](auto-deploy.md#触发机制)，在受控发布前后分别核对现场状态 |
 | 收尾 | 临时进程和检查容器归零，证据完整，文档与当前部署一致 |
 
 ## 可选构建代理
@@ -38,11 +38,14 @@ deploy/build-images.sh 为一次构建设置客户端大小写 HTTP/HTTPS 代理
 在 WSL Ubuntu 的仓库根目录执行以下隔离测试，不访问生产或网络：
 
 ```bash
-bash -n deploy/auto-deploy.sh deploy/rollback.sh deploy/build-images.sh
+for file in deploy/{auto-deploy,rollback,build-images,static-release}.sh; do bash -n "$file" || exit 1; done
 python3 scripts/env/test-auto-deploy-backup.py
 python3 scripts/env/test-auto-deploy-logging.py
+python3 scripts/env/test-deploy-setup.py
 python3 scripts/env/test-build-proxy.py
 python3 scripts/env/test-rollback-safety.py
+bash scripts/env/test-import-mdx.sh
+bash scripts/env/test-dev-scripts.sh
 ```
 
 全量测试由 GitHub CI 执行。生产验收必须使用真实部署提交，记录健康、备份哈希、镜像 ID、状态文件、定时器和临时资源清理结果。被用户明确排除的对象备份、图片读写等不纳入本批执行，也不得虚报通过。

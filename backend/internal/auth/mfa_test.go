@@ -311,6 +311,7 @@ func testMFACodeRecord(code string, now time.Time, attempts int32) dbgen.LoginEm
 	codeID, _ := uuid.Parse(testMFAUserID)
 	return dbgen.LoginEmailCode{
 		CodeID:    pgtype.UUID{Bytes: codeID, Valid: true},
+		UserID:    pgtype.UUID{Bytes: codeID, Valid: true},
 		Email:     "admin@example.com",
 		CodeHash:  HashLoginCode(testMFASecret, code),
 		ExpiresAt: pgtype.Timestamptz{Time: now.Add(loginCodeTTL), Valid: true},
@@ -586,6 +587,34 @@ func TestMFAResendHandlerWithoutActiveCode(t *testing.T) {
 	}
 }
 
+func TestMFAChecksExistingLockout(t *testing.T) {
+	now := time.Now()
+	attempts := &loginAttemptStoreStub{}
+	for i := range 20 {
+		attempts.ipFailures = append(attempts.ipFailures, pgtype.Timestamptz{Time: now.Add(-2*time.Hour - time.Duration(i)*time.Minute), Valid: true})
+	}
+	codes := &emailCodeStoreStub{}
+	sender := &emailSenderStub{}
+	deps := testMFADeps(&userFinderStub{user: testMFAUser("unused", "")}, attempts, codes, sender, now)
+	token := testMFAChallengeToken(now)
+	for _, tc := range []struct {
+		handler http.HandlerFunc
+		req     *http.Request
+	}{
+		{NewMFAVerifyHandler(deps), newMFAVerifyRequest(token, "654321")},
+		{NewMFAResendHandler(deps), newMFAResendRequest(token)},
+	} {
+		rec := httptest.NewRecorder()
+		tc.handler.ServeHTTP(rec, tc.req)
+		if rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("%s status=%d", tc.req.URL, rec.Code)
+		}
+	}
+	if len(codes.consumed) > 0 || len(sender.sent) > 0 {
+		t.Fatal("锁定期间发生验证码尝试或发送")
+	}
+}
+
 var errBoom = &boomError{}
 
 type boomError struct{}
@@ -604,7 +633,7 @@ type emailSenderStub struct {
 	err  error
 }
 
-func (s *emailSenderStub) SendLoginCode(to string, code string, ttl time.Duration) error {
+func (s *emailSenderStub) SendLoginCode(_ context.Context, to string, code string, ttl time.Duration) error {
 	if s.err != nil {
 		return s.err
 	}
@@ -629,7 +658,18 @@ func (s *emailCodeStoreStub) CreateLoginEmailCode(ctx context.Context, arg dbgen
 	return dbgen.LoginEmailCode{}, nil
 }
 
-func (s *emailCodeStoreStub) GetLatestActiveLoginEmailCode(ctx context.Context, email string) (dbgen.LoginEmailCode, error) {
+func (s *emailCodeStoreStub) withIssueLock(_ context.Context, _ pgtype.UUID, issue func(codeIssueQueries) error) error {
+	return issue(s)
+}
+
+func (s *emailCodeStoreStub) ExpireLoginEmailCodes(_ context.Context, _ string) error {
+	if s.activeCode.CodeID.Valid {
+		s.claimed = append(s.claimed, s.activeCode.CodeID)
+	}
+	return nil
+}
+
+func (s *emailCodeStoreStub) GetLatestLoginEmailCode(ctx context.Context, email string) (dbgen.LoginEmailCode, error) {
 	if s.activeErr != nil {
 		return dbgen.LoginEmailCode{}, s.activeErr
 	}

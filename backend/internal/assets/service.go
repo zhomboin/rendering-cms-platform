@@ -2,6 +2,7 @@ package assets
 
 import (
 	"errors"
+
 	"rendering-cms-platform/backend/internal/uploadpolicy"
 )
 
@@ -22,13 +23,13 @@ var allowedTypes = map[string]bool{
 
 func ValidateUpload(filename string, contentType string, byteSize int) error {
 	if filename == "" {
-		return errors.New("filename is required")
+		return errors.New("文件名不能为空")
 	}
 	if !allowedTypes[contentType] {
-		return errors.New("content type is not allowed")
+		return errors.New("不支持该文件类型")
 	}
 	if byteSize <= 0 || byteSize > uploadpolicy.MaxBytes(contentType) {
-		return errors.New("file size is invalid")
+		return errors.New("文件大小为零或超过该类型的上限")
 	}
 	return nil
 }

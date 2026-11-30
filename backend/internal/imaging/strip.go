@@ -87,6 +87,7 @@ func stripPNGMetadata(data []byte) ([]byte, bool, error) {
 	out := make([]byte, 0, len(data))
 	out = append(out, pngSignature...)
 	changed := false
+	var hasImageData bool
 	pos := len(pngSignature)
 	for pos+8 <= len(data) {
 		length := int(binary.BigEndian.Uint32(data[pos : pos+4]))
@@ -96,6 +97,16 @@ func stripPNGMetadata(data []byte) ([]byte, bool, error) {
 		if length < 0 || pos+total > len(data) {
 			return nil, false, ErrCorrupted
 		}
+		if chunkType == "IEND" {
+			if length != 0 || !hasImageData {
+				return nil, false, ErrCorrupted
+			}
+			out = append(out, data[pos:pos+total]...)
+			return out, changed || pos+total < len(data), nil
+		}
+		if chunkType == "IDAT" {
+			hasImageData = true
+		}
 		if chunkType == "eXIf" || chunkType == "tEXt" || chunkType == "zTXt" || chunkType == "iTXt" {
 			changed = true
 		} else {
@@ -103,10 +114,7 @@ func stripPNGMetadata(data []byte) ([]byte, bool, error) {
 		}
 		pos += total
 	}
-	if pos != len(data) {
-		return nil, false, ErrCorrupted
-	}
-	return out, changed, nil
+	return nil, false, ErrCorrupted
 }
 
 func findPNGChunk(data []byte, chunkType string) ([]byte, bool) {
@@ -119,6 +127,9 @@ func findPNGChunk(data []byte, chunkType string) ([]byte, bool) {
 		if length < 0 || pos+12+length > len(data) {
 			return nil, false
 		}
+		if string(data[pos+4:pos+8]) == "IEND" {
+			return nil, false
+		}
 		if string(data[pos+4:pos+8]) == chunkType {
 			return data[pos+8 : pos+8+length], true
 		}
@@ -129,15 +140,16 @@ func findPNGChunk(data []byte, chunkType string) ([]byte, bool) {
 
 // WebP：删除 RIFF 容器中的 EXIF 与 XMP chunk，并同步清除 VP8X 标志位中的
 // EXIF 位（0x08）与 XMP 位（0x04）、修正 RIFF 总长；ICCP 等其余 chunk 原样保留。
-func stripWebPMetadata(data []byte) ([]byte, bool, error) {
-	if !isWebP(data) {
+func stripWebPMetadata(input []byte) ([]byte, bool, error) {
+	data, ok := webpContainer(input)
+	if !ok {
 		return nil, false, ErrCorrupted
 	}
 	out := make([]byte, 0, len(data))
 	out = append(out, []byte("RIFF")...)
 	out = append(out, 0, 0, 0, 0) // RIFF 长度占位，收尾时回填。
 	out = append(out, []byte("WEBP")...)
-	changed := false
+	changed := len(data) != len(input)
 	pos := 12
 	for pos+8 <= len(data) {
 		fourCC := string(data[pos : pos+4])
@@ -168,8 +180,9 @@ func stripWebPMetadata(data []byte) ([]byte, bool, error) {
 	return out, changed, nil
 }
 
-func findWebPChunk(data []byte, fourCC string) ([]byte, bool) {
-	if !isWebP(data) {
+func findWebPChunk(input []byte, fourCC string) ([]byte, bool) {
+	data, ok := webpContainer(input)
+	if !ok {
 		return nil, false
 	}
 	pos := 12

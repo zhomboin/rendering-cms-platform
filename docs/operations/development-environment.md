@@ -132,17 +132,17 @@ migrate -version
 
 ## 环境变量
 
-已有 `.env` 时保留并检查其中的本地配置。首次开发可从 [环境模板](../../scripts/env/dev.env.example)创建。
+在仓库根目录生成本机配置。脚本从[环境模板](../../scripts/env/dev.env.example)生成独立的 PostgreSQL、MinIO、JWT 和管理员密钥，以仅本机用户可读写的权限创建 `.env`。重复执行会保留已有配置。
 
 ```bash
-test -f .env || cp scripts/env/dev.env.example .env
+python3 scripts/env/init-dev-env.py
 ```
 
 `.env` 属于本地文件。填写本地数据库、MinIO、JWT 和开发管理员变量，确保 `DATABASE_URL` 与本地 PostgreSQL 一致。CLI 需要读取该文件时，先确认它是合法的 Bash 赋值文件，带空格的值须加引号。测试用的私有参数留在文件中。
 
 本地后端在 `APP_ENV=development` 时创建或更新由 `DEV_ADMIN_EMAIL`、`DEV_ADMIN_NAME`、`DEV_ADMIN_PASSWORD` 指定的管理员。后端直接在 WSL 运行时，模板启用 `LOGIN_MFA_ENABLED` 与 `LOGIN_MFA_DEV_LOG`，可从后端日志取得验证码。默认开发 Compose 未向后端传入 `LOGIN_MFA_*` 或 `SMTP_*`，需要在 WSL 直启后端或使用本地 Compose 覆盖文件配置两步验证。生产启动规则见 [认证 API](../apis/auth.md)。
 
-PostBridge 的可选连接变量和密钥文件见 [PostBridge 接入 API](../apis/postbridge.md#后端配置)。开发 Compose 使用默认相册前缀 `photos`，自定义 `S3_PHOTO_PREFIX` 需要传入运行环境。默认 MinIO bucket 为私有，公开图链接联调需在本地单独配置对应前缀的读权限。
+PostBridge 的可选连接变量和密钥文件见 [PostBridge 接入 API](../apis/postbridge.md#后端配置)。开发 Compose 使用默认相册前缀 `photos`，自定义 `S3_PHOTO_PREFIX` 需要传入运行环境。MinIO 新桶默认为私有。需要公开图链接时仅为实际使用的图片前缀配置读权限，已有桶策略在启动时保留。开发容器使用 `S3_INTERNAL_ENDPOINT=http://minio:9000` 访问同网络的 MinIO，浏览器预签名上传和下载使用 `S3_ENDPOINT`。
 
 后端容器内的 `LOG_DIR` 通过 Docker bind mount 写入宿主机目录。本地默认目录为 `logs/backend`，位于项目目录下，已被 `.gitignore` 排除，不会提交到 Git。如需挂载到其他系统盘路径，可在启动脚本前导出 `BACKEND_LOG_HOST_DIR`：
 
@@ -153,7 +153,7 @@ bash scripts/env/start-backend-docker.sh
 
 ### 同步浏览器访问地址
 
-当前后端、前端、PostgreSQL 和 MinIO 都通过 Docker 端口映射访问，Windows 浏览器和 WSL 内部通常可使用 `127.0.0.1`。表中的回环地址用于本机访问，映射配置以 Compose 文件为准。因此 `.env` 中面向浏览器的地址默认写成本机地址。
+开发 Compose 默认仅将端口绑定到回环地址。显式选择 `BROWSER_HOST=wsl` 时，前端、API 和 MinIO 数据端口绑定到选定的 WSL 地址，该地址须为 Docker 宿主上的接口。PostgreSQL 与 MinIO 管理控制台始终只绑定到回环地址。
 
 脚本：
 
@@ -164,6 +164,7 @@ bash scripts/env/sync-wsl-network-env.sh
 脚本默认使用 `BROWSER_HOST=127.0.0.1`。如果某个环境中 Windows localhost 转发不可用，可以显式设置 `BROWSER_HOST=wsl`，此时脚本会优先使用已导出的 `WSL_IP` 或 `WIN_IP`，否则自动读取 WSL `eth0` 地址。脚本会更新 `.env` 中的以下变量：
 
 ```env
+DEV_BIND_HOST=127.0.0.1
 FRONTEND_ORIGIN=http://127.0.0.1:5173
 FRONTEND_ORIGINS=http://127.0.0.1:3000,http://127.0.0.1:5173,http://localhost:3000,http://localhost:5173
 VITE_API_BASE=http://127.0.0.1:8080/api/v1
@@ -175,7 +176,7 @@ MINIO_API_CORS_ALLOW_ORIGIN=http://127.0.0.1:3000,http://127.0.0.1:5173,http://l
 
 脚本不会修改：
 
-- `HTTP_ADDR`：后端仍应监听 `0.0.0.0:8080`。
+- `HTTP_ADDR`：在 WSL 直接启动时模板仅监听回环地址，Compose 内的后端监听容器的所有接口并由宿主端口绑定限制访问。
 - `DATABASE_URL`：后端在 WSL 内连接 PostgreSQL，仍使用 `127.0.0.1:5432`。
 
 `FRONTEND_ORIGINS` 是后端 CORS 白名单，`MINIO_API_CORS_ALLOW_ORIGIN` 是 MinIO 直传对象存储的 CORS 白名单，多个地址都使用英文逗号分隔。`S3_USE_PATH_STYLE=true` 仅用于本地 MinIO；生产 Cloudflare R2 必须设置为 `false`。`S3_PUBLIC_BASE_URL` 用于文章图片公开访问 URL，和上传用的 `S3_ENDPOINT` 分开配置。`FRONTEND_ORIGIN` 保留给旧配置兼容；如果同时设置两者，后端优先读取 `FRONTEND_ORIGINS`。

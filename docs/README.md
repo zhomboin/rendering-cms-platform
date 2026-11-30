@@ -18,7 +18,7 @@
 
 ## 开发与运维
 
-- [本地开发](operations/development-environment.md)。
+- [本地开发](operations/development-environment.md)说明 WSL 启动步骤、本机配置生成与存储端点。
 - [代理配置检查](../scripts/env/check-nginx-config.sh)：验证系统 Nginx 的静态页面、资源及 API 路由。
 - [生产部署](operations/deployment.md)、[前端交付与切换](operations/static-frontend.md)、[自动部署](operations/auto-deploy.md)、[运维速查](operations/maintenance.md)、[固定运维流程](operations/runbook.md)。
 - [生产访问与安全](operations/production-access.md)：操作授权与配置隔离；本机专用配置仅保存在主工作区本地，不随仓库分发。

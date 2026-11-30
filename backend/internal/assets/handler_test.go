@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -103,17 +104,52 @@ type urlSignerStub struct {
 	uploadKey         string
 	uploadContentType string
 	uploadByteSize    int64
+	uploadErr         error
 }
 
 func (s *urlSignerStub) PresignUploadURL(ctx context.Context, key string, contentType string, byteSize int64, expires time.Duration) (string, error) {
 	s.uploadKey = key
 	s.uploadContentType = contentType
 	s.uploadByteSize = byteSize
-	return "https://example.com/upload", nil
+	return "https://example.com/upload", s.uploadErr
 }
 
 func (s *urlSignerStub) PresignDownloadURL(ctx context.Context, key string, expires time.Duration) (string, error) {
 	return "https://example.com/download", nil
+}
+
+func TestUploadURLFailureLeavesNoAsset(t *testing.T) {
+	const secret = "unit-test-secret-32-bytes-or-longer"
+	token, err := auth.IssueToken(secret, "11111111-1111-1111-1111-111111111111", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name  string
+		usage string
+		want  int
+	}{
+		{"signing error", UploadUsageAssetFile, http.StatusInternalServerError},
+		{"public base missing", UploadUsageBlogImage, http.StatusServiceUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &assetStoreStub{}
+			signer := &urlSignerStub{uploadErr: errors.New("signing unavailable")}
+			handler := NewHandler(store, signer)
+			router := chi.NewRouter()
+			router.With(httpapi.AdminAuthMiddleware(secret)).Post("/assets/upload-url", handler.createUploadURL)
+			req := httptest.NewRequest(http.MethodPost, "/assets/upload-url", strings.NewReader(`{"filename":"photo.png","contentType":"image/png","byteSize":8,"usage":"`+tc.usage+`"}`))
+			req.Header.Set("Authorization", "Bearer "+token)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if rec.Code != tc.want || store.createAssetArg.StorageKey != "" {
+				t.Fatalf("failed upload request wrote metadata or returned unexpected status: %d", rec.Code)
+			}
+			if tc.usage == UploadUsageBlogImage && signer.uploadKey != "" {
+				t.Fatal("signed an upload without the required public image address")
+			}
+		})
+	}
 }
 
 func TestCreateUploadURLUsesBlogImagePublicURLAndDatedStorageKey(t *testing.T) {

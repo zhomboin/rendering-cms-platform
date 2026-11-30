@@ -6,14 +6,18 @@ export interface DiffLine {
 }
 
 // 行级 diff：基于最长公共子序列（LCS），不依赖第三方库。
-// 正文通常几十到几百行，O(n*m) 的 DP 空间开销可接受。
-export function diffLines(oldText: string, newText: string): DiffLine[] {
+// 限制比较矩阵与展示行数，长正文仍可直接恢复。
+export function diffLines(oldText: string, newText: string): DiffLine[] | null {
   const oldLines = oldText.split('\n');
   const newLines = newText.split('\n');
   const oldCount = oldLines.length;
   const newCount = newLines.length;
 
-  const table: number[][] = Array.from({ length: oldCount + 1 }, () => new Array<number>(newCount + 1).fill(0));
+  if (oldCount + newCount > 5000 || oldCount * newCount > 1_000_000) return null;
+
+  const table: number[][] = Array.from({ length: oldCount + 1 }, () =>
+    new Array<number>(newCount + 1).fill(0),
+  );
   for (let i = oldCount - 1; i >= 0; i -= 1) {
     for (let j = newCount - 1; j >= 0; j -= 1) {
       if (oldLines[i] === newLines[j]) {
