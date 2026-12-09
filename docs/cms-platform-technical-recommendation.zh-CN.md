@@ -1,6 +1,6 @@
 # CMS 平台技术基线
 
-本文件说明当前仓库的架构和能力，具体任务见 [当前任务清单](plans/current-tasks.md)，整体结果见 [项目进度](progress.md)。
+本文件说明项目边界、架构和能力。配置入口见 [配置说明](configuration.md)。
 
 ## 项目边界
 
@@ -60,7 +60,6 @@ Go 工具链以模块和构建镜像中的固定版本为准。部署配置具�
 - 应用层提供速率、并发和客户端状态容量限制，Nginx 提供公网入口保护。
 - CMS 提供 PostgreSQL 动态搜索。Rendering 使用构建期 Pagefind，页面和索引按 [博客发布对接](operations/rendering-blog-publishing-integration.md) 分别验收。
 
-容量、真实代理与跨仓库验收见 [当前任务清单](plans/current-tasks.md)。
 
 ## AI 接入
 
@@ -77,4 +76,4 @@ CMS 后端单向调用 PostBridge，负责来源授权、内容快照、待发�
 - 后台 API 必须认证。邮箱验证码由登录 IP 变化或连续失败触发，数据库只保存验证码哈希，生产禁止启用验证码日志。
 - 生产 migration 前先备份 PostgreSQL；自动部署具备互斥锁、健康检查与代码回滚，数据库恢复需遵守恢复流程。
 
-入口见 [开发环境](operations/development-environment.md)、[部署](operations/deployment.md)、[备份](operations/backup.md)、[恢复](operations/restore.md) 和 [运维速查](operations/maintenance.md)。
+入口见 [开发环境](operations/development-environment.md)、[部署](operations/deployment.md)、[备份](operations/backup.md)和 [恢复](operations/restore.md)。

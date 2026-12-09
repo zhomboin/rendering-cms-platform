@@ -4,7 +4,11 @@
 !.env.example
 !*.env.example
 
-# 本地 Agent 工具目录
+# 本地 AI 指令、技能与维护资料
+AGENTS.md
+AGENTS.override.md
+/.agents/
+/ai-docs/
 .zcode/
 
 # 报告、日志与临时文件

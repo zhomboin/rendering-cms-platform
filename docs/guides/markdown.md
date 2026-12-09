@@ -27,4 +27,4 @@ CMS 保存与发布不会替代博客页面生成。博客生成失败可能继�
 
 核心位于 [解析器](../../frontend/src/markdown/engine.js)、[安全规则](../../frontend/src/markdown/safety.js)和[标题处理](../../frontend/src/markdown/headings.js)。[契约摘要](../../frontend/src/markdown/contract.json)与 Rendering 的 lib/markdown/ 对应文件保持一致；摘要修改须核对两仓同一批行为用例，不能仅刷新摘要跳过检查。
 
-WSL Ubuntu 中进入 frontend 后，运行 npm run test:mdx-preview 检查解析契约和真实浏览器；运行 npm run test:article-images 验证受影响编辑功能，运行 npm run build 检查类型和打包。全量回归由 GitHub CI 执行。生产发布与真实页面验收按[当前任务](../plans/current-tasks.md)单独跟进。
+WSL Ubuntu 中进入 frontend 后，运行 npm run test:mdx-preview 检查解析契约和真实浏览器；运行 npm run test:article-images 验证受影响编辑功能，运行 npm run build 检查类型和打包。全量回归由 GitHub CI 执行。发布后可按[博客发布对接](../operations/rendering-blog-publishing-integration.md#验收与故障归属)核对公开页面。

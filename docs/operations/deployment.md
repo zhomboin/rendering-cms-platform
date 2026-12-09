@@ -1,6 +1,6 @@
 # 生产 Docker 部署方案
 
-本文档是 Rendering CMS Platform 的生产 Docker 部署入口。命令默认在 Ubuntu 服务器中执行，使用 `docker compose`，不使用旧版 `docker-compose`。
+在 Ubuntu 服务器上使用 Docker Compose、系统 Nginx 和 S3 兼容存储部署 CMS。命令中的域名、邮箱、账号和凭据示例需替换为部署环境的值。各项变量见 [配置说明](../configuration.md)。
 
 ## 部署拓扑
 
@@ -16,7 +16,7 @@
 
 ```text
 用户浏览器
-  -> https://cms.zhomboin.com
+  -> https://cms.example.com
   -> 宿主机 Nginx
      ├─ 页面和图片 → /srv/rendering-cms/current，带哈希的分块 → /srv/rendering-cms/assets
      └─ API 与 MCP 发现 → 127.0.0.1:3001 → Go 后端 → PostgreSQL
@@ -43,9 +43,6 @@
 - `backend/Dockerfile`：后端生产镜像。
 - `frontend/Dockerfile` 与 `deploy/docker-compose.artifacts.yml`：仅构建包含 `/dist` 的静态产物镜像。
 - `docs/operations/auto-deploy.md`：systemd timer 自动部署与回滚 SOP。
-- `docs/operations/maintenance.md`：运维速查卡（定期检查清单、目录地图、异常第一反应）。
-- `docs/operations/runbook.md`：固定运维 SOP。
-- `docs/operations/production-access.md`：生产访问、登录和后台用户初始化 SOP。
 - `docs/operations/backup.md`：备份要求。
 - `docs/operations/restore.md`：恢复流程。
 
@@ -108,8 +105,8 @@ DATABASE_URL=postgres://rendering:replace-with-strong-database-password@postgres
 ```env
 DEV_BOOTSTRAP_ADMIN=false
 JWT_SECRET=replace-with-32-plus-character-secret
-FRONTEND_ORIGIN=https://cms.zhomboin.com
-FRONTEND_ORIGINS=https://cms.zhomboin.com,https://rendering.me,https://www.rendering.me
+FRONTEND_ORIGIN=https://cms.example.com
+FRONTEND_ORIGINS=https://cms.example.com,https://blog.example.com,https://www.example.com
 VITE_API_BASE=/api/v1
 PUBLIC_READ_RATE_PER_SECOND=20
 PUBLIC_READ_BURST=40
@@ -141,7 +138,7 @@ S3_BUCKET=rendering-assets
 S3_ACCESS_KEY_ID=<r2-access-key-id>
 S3_SECRET_ACCESS_KEY=<r2-secret-access-key>
 S3_USE_PATH_STYLE=false
-S3_PUBLIC_BASE_URL=https://assets.rendering.me
+S3_PUBLIC_BASE_URL=https://assets.example.com
 S3_BLOG_IMAGE_PREFIX=blog
 S3_ASSET_FILE_PREFIX=assets
 ```
@@ -163,7 +160,7 @@ S3_ASSET_FILE_PREFIX=assets
 - `S3_USE_PATH_STYLE` 生产环境固定为 `false`，让 AWS SDK 使用 R2 需要的虚拟主机风格寻址。
 - `S3_BLOG_IMAGE_PREFIX` 和 `S3_ASSET_FILE_PREFIX` 分别控制文章图片和普通资源文件的对象 key 前缀。
 - 后端默认使用 `photos` 作为相册照片对象前缀。生产 Compose 未传入 `S3_PHOTO_PREFIX`，仅编辑 `production.env` 不会改变前缀。
-- PostBridge 接入为可选配置。启用前先完成当前迁移和备份，其中 `000015` 和 `000016` 提供分发及图片撤销机制。按 [接入配置](../apis/postbridge.md#后端配置) 注入后端变量并挂载专用只读密钥文件，按 V10 核对来源绑定、签名代理和投递告警。
+- PostBridge 接入为可选配置。启用前先完成当前迁移和备份，其中 `000015` 和 `000016` 提供分发及图片撤销机制。按 [接入配置](../apis/postbridge.md#后端配置) 注入后端变量并挂载专用只读密钥文件，核对来源绑定、签名代理和投递告警。
 - `S3_ACCESS_KEY_ID` 和 `S3_SECRET_ACCESS_KEY` 使用 Cloudflare R2 专用访问密钥，权限限定到 `S3_BUCKET` 的对象读写。
 - `SMTP_*` 用于登录邮箱验证码发信。未设置 `LOGIN_MFA_ENABLED` 时，只有 `SMTP_HOST`、`SMTP_USERNAME`、`SMTP_PASSWORD` 配置齐全才启用验证码；`SMTP_PASSWORD` 使用个人邮箱的 SMTP 授权码（如 QQ 邮箱、163 邮箱授权码或 Gmail 应用密码）。`SMTP_*` 与 `LOGIN_MFA_*` 变量由 `deploy/docker-compose.prod.yml` 的 backend `environment` 传入容器，新增此类变量时必须同步 compose 透传，否则 `production.env` 中的配置不会生效。
 - `SMTP_PORT` 默认 `465`（隐式 TLS）；使用 587/25 时走 STARTTLS。
@@ -179,7 +176,7 @@ R2 bucket CORS JSON 示例：
 [
   {
     "AllowedOrigins": [
-      "https://cms.zhomboin.com"
+      "https://cms.example.com"
     ],
     "AllowedMethods": [
       "PUT",
@@ -197,14 +194,14 @@ R2 bucket CORS JSON 示例：
 ]
 ```
 
-如果后续生产前端新增域名，需要同步加入 `AllowedOrigins`，例如 `https://admin.example.com`。不要把 `https://rendering.me` 当作后台上传来源，除非实际上传页面运行在该域名下。
+如果后续生产前端新增域名，需要同步加入 `AllowedOrigins`，例如 `https://admin.example.com`。不要把 `https://blog.example.com` 当作后台上传来源，除非实际上传页面运行在该域名下。
 
 ### R2 地址配置说明
 
 生产环境有两类 R2 地址，不要混用：
 
 - `S3_ENDPOINT`：R2 S3 API 端点，格式为 `https://<account-id>.r2.cloudflarestorage.com`。后端用它生成预签名上传和下载 URL。
-- `S3_PUBLIC_BASE_URL`：图片公开访问域名，例如 `https://assets.rendering.me`。文章编辑器上传正文图片后，接口返回的 `publicUrl` 使用该域名。
+- `S3_PUBLIC_BASE_URL`：图片公开访问域名，例如 `https://assets.example.com`。文章编辑器上传正文图片后，接口返回的 `publicUrl` 使用该域名。
 
 文章图片和普通资源文件使用不同对象 key 前缀：
 
@@ -274,7 +271,7 @@ cd /opt/rendering-cms-platform
 sudo bash deploy/setup.sh
 ```
 
-机制、失败自动回滚策略与手动回滚见 `docs/operations/auto-deploy.md`；日常巡检速查见 `docs/operations/maintenance.md`。
+机制、失败自动回滚策略与手动回滚见 `docs/operations/auto-deploy.md`。
 
 ## HTTPS 入口
 
@@ -283,9 +280,9 @@ sudo bash deploy/setup.sh
 - 现有 Rendering 博客域名转发到 `127.0.0.1:3000`。
 - CMS 页面从版本目录读取，API 和 MCP 发现路径转发到 `127.0.0.1:3001`。
 
-`deploy/nginx/rendering.me.conf` 提供完整反向代理模板，CMS 入口为 `https://cms.zhomboin.com`。安装时核对各站点的证书和转发地址，确保证书覆盖对应域名。
+`deploy/nginx/rendering.me.conf` 提供完整反向代理模板，示例 CMS 入口为 `https://cms.example.com`。启用模板前替换各站点的域名、证书路径和转发地址，确保证书覆盖对应域名。
 
-新建合并站点时执行以下命令。已安装独立 CMS 站点按[受控切换](static-frontend.md)只更新该站点。
+新建合并站点时执行以下命令。已有独立 CMS 站点时，只更新该站点的配置并保留可回退的副本。
 
 ```bash
 cd /opt/rendering-cms-platform
@@ -323,14 +320,14 @@ sudo systemctl reload nginx
 - Cloudflare 调整 IP 段后需更新仓库内 `deploy/nginx/cloudflare-realip.conf`（来源 `https://www.cloudflare.com/ips-v4` 与 `/ips-v6`），随下次部署复制到服务器。
 - 验证：访问 CMS 后 `sudo tail /var/log/nginx/access.log`，来源应显示访客公网 IP 而非 `172.67.x` / `104.21.x`；换网络登录后台应触发邮箱验证码。
 
-Rendering location snippet 负责博客 HTTPS 站点的 `/pagefind/`、`/blog/`、`/en/blog/` 和默认路由，使用共享的 `rendering_article` 与 `rendering_general` 限流区。Rendering 仓库不得再安装声明相同 `listen` 或 `server_name` 的完整虚拟主机。安装后使用 `sudo nginx -T | grep -n 'server_name rendering.me'` 确认 HTTPS server 只有一个有效定义。
+Rendering location snippet 负责博客 HTTPS 站点的 `/pagefind/`、`/blog/`、`/en/blog/` 和默认路由，使用共享的 `rendering_article` 与 `rendering_general` 限流区。Rendering 仓库不得再安装声明相同 `listen` 或 `server_name` 的完整虚拟主机。安装后使用 `sudo nginx -T | grep -n 'server_name rendering.me'` 确认实际博客域名在 HTTPS 站点中只有一个有效定义，命令中的 `rendering.me` 换成实际域名。
 
 公开文章缓存只覆盖无 Authorization/Cookie 的列表和详情 GET。搜索、登录、统计、后台和写入请求不进入公共缓存。发布后可用以下命令检查缓存头与状态：
 
 ```bash
-curl -fsS -D - -o /dev/null https://cms.zhomboin.com/api/v1/articles
-curl -fsS -D - -o /dev/null "https://cms.zhomboin.com/api/v1/articles/$PUBLISHED_SLUG"
-curl -fsS -D - -o /dev/null -H 'Authorization: Bearer cache-bypass-check' https://cms.zhomboin.com/api/v1/articles
+curl -fsS -D - -o /dev/null https://cms.example.com/api/v1/articles
+curl -fsS -D - -o /dev/null "https://cms.example.com/api/v1/articles/$PUBLISHED_SLUG"
+curl -fsS -D - -o /dev/null -H 'Authorization: Bearer cache-bypass-check' https://cms.example.com/api/v1/articles
 ```
 
 将 `PUBLISHED_SLUG` 设为已发布文章的短链码。分别连续请求同一路径，缓存未预热时应出现 `MISS` 后转为 `HIT`。带 Authorization 的请求应为 `BYPASS` 或不命中缓存。
@@ -357,7 +354,19 @@ sudo cat /var/lib/rendering-cms/deploy-state.env
 curl -fsS http://127.0.0.1:3001/api/v1/health
 ```
 
-受控发布核对目标提交和定时器状态后，使用同一套发布脚本。首次启用系统 Nginx、需指定确切提交或回退到容器入口时，按[前端交付与切换](static-frontend.md)执行。日常手动回滚见[自动部署](auto-deploy.md#手动回滚)。
+受控发布核对目标提交和定时器状态后，使用同一套发布脚本。前端准备、切换、校验及应用回滚见[前端交付](static-frontend.md)。日常手动回滚见[自动部署](auto-deploy.md#手动回滚)。
+
+## 初次登录
+
+生产环境仅支持预先创建的账号。首次部署时，由数据库管理员在应用数据库的 `users` 表创建具有 `admin` 角色的用户，使用有效的登录邮箱和 bcrypt 密码哈希。表结构见 [数据库结构](../sql/schema.md#核心表)。从部署目录进入应用数据库后，使用密码管理流程生成的哈希初始化账号。
+
+```bash
+cd /opt/rendering-cms-platform/deploy
+docker compose --env-file /etc/rendering-cms/production.env -f docker-compose.prod.yml exec postgres \
+  sh -c 'exec psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+以后台管理员身份打开已配置的 HTTPS 站点。启用邮件验证码时先核对该邮箱可以接收来自 SMTP 服务的邮件。
 
 ## 发布后验收
 
@@ -380,7 +389,7 @@ curl -fsS http://127.0.0.1:3001/api/v1/health
 
 文章删除功能可仅回退应用，保留建稿请求键。降级迁移 000025 会清除已删 AI 稿的请求键，旧请求可能重新建稿。恢复已删除的文章及其关联数据需使用删除前的数据库备份。
 
-- 仅应用镜像异常时，优先使用保留的可用镜像，按 [回退准备](deploy-readiness.md#标签与回退)核对标签与数据库兼容性。需要回退源码并重建时使用 [回滚脚本](auto-deploy.md#手动回滚)。
+- 仅应用镜像异常时，优先使用保留的可用镜像，核对镜像标签、静态产物和数据库兼容性。需要回退源码并重建时使用 [回滚脚本](auto-deploy.md#手动回滚)。
 - 如果 migration 已经执行，不能直接删除数据库 volume；先按 `docs/operations/restore.md` 评估恢复或补丁 migration。
 - 如果对象存储写入异常，先停止后台上传入口，再检查 R2 bucket、CORS、S3 endpoint 和 R2 凭据。
 - 回滚前必须保留当前容器日志和数据库备份。
@@ -394,21 +403,7 @@ curl -fsS http://127.0.0.1:3001/api/v1/health
 - 相册照片为表单代理上传，CMS 系统 Nginx 和后端照片请求体均须允许 51MiB，包含文件及表单附加信息。
 - 后端普通接口默认请求体上限保持 25MiB，显式配置的限制仍有效；博客站点的请求限制和缓存区配置按原用途维护。
 - 预签名直传按文件类型上限申请，并绑定实际字节数；文章和资源图片本体直接进入对象存储。
-- 宿主机 Nginx 配置须按本部署文档的配置同步流程更新并检查，通过后方可验证生产 50MB 相册上传。代码合入或静态目录切换不作为宿主机配置已生效的证据。
-- 生产验收使用真实图片核对恰好上限、超限拒绝、进度、元数据处理、R2 访问及临时文件回收，已完成结果见 [主进度](../progress.md)，剩余验收从 [当前任务](../plans/current-tasks.md) 跟进。
+- 核对实际 CMS 虚拟主机的 `client_max_body_size 51m`，运行 `sudo nginx -t`，重载 Nginx 后检查健康接口，再验证 50 MB 相册上传。
+- 生产验收使用真实图片核对恰好上限、超限拒绝、进度、元数据处理、R2 访问及临时文件回收。
 
 代理配置由 [检查脚本](../../scripts/env/check-nginx-config.sh) 在 [GitHub CI](../../.github/workflows/verify.yml) 的独立任务中执行真实 Nginx 语法检查。脚本使用临时容器、测试证书和博客路由占位，结束后回收容器与临时材料；该检查不替代生产组合配置及真实大图验收。
-
-## 独立 CMS 站点的上传限制同步
-
-生产使用独立 CMS 站点时，按实际站点同步，不安装仓库提供的合并站点模板。操作目标由当前 Nginx 加载配置确定，实际文件位置仅记在本地配置文档。执行身份为已有生产运维身份；仅在用户授权范围内同步大小限制，不覆盖域名、证书、可信代理头、博客或其它站点配置。
-
-同步前确认完整配置检查通过，CMS 仅有一个有效上传限制，没有其它进程同时修改该站点配置。真实上传验收前确认应用已部署含 50MB 功能的提交，部署工作区干净。保存原文件权限及受保护的回退副本；只将 CMS 的 client_max_body_size 调为 51m，并核对文件差异。检查通过后重载 Nginx，确认服务健康和公网访问；检查失败时恢复原文件，重载或健康检查失败时恢复并重新检查、重载。
-
-配置操作和健康检查各限时 30 秒；应用更新通过现有部署服务执行，沿用其互斥锁、备份和回退机制，最长 30 分钟。验收使用正常后台会话及明确标记的临时内容，分别验证相册、文章插图与资源的真实 50MB 文件、超限拒绝及上传结果读取。测试不发布文章或相册；结束后通过应用接口清理本次内容，相册按现有流程删除对应对象，普通资源按现有软删除规则处理并记录对象保留情况；保留必要运维回退副本并退出临时连接。验收结果写入主进度和当前任务，不以配置检查代替真实上传结果。
-
-## 迁移及发布收尾
-
-按照 [完整收尾清单](deploy-readiness.md)统一关闭代码、代理、备份、发布、回退与定时器状态项目；具体机器命令在本地审批单固定，生产写入先确认。完整构建不能代替完整发布，禁止把隔离构建镜像直接当作已发布应用。
-
-经自动发布脚本构建的应用标签为 commit-完整提交号。手动 Compose 构建和启动使用同一个获准的 `APP_IMAGE_TAG`。自动发布后核对容器镜像与状态文件中的 `LAST_IMAGE_TAG` 一致。代理构建覆盖文件只用于构建，不参与运行配置。
