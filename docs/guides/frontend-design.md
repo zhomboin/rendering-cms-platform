@@ -2,7 +2,7 @@
 
 后台采用浅色拟物主题：冷白蓝紫底、深蓝文字、微浮面板和内凹控件。光影只用于区分界面层次，表格、表单内容和编辑正文保持平整。页面只保留操作所需的中文文案、限制和反馈。
 
-组件级尺寸、样式、交互状态和窄屏规则见项目 skill [soft-skeuo-dashboard](../../.agents/skills/soft-skeuo-dashboard/SKILL.md)。通用颜色由 [主题色板](../../frontend/src/app/theme-colors.ts) 维护；Ant Design 组件变量见 [应用主题](../../frontend/src/app/theme.ts)，局部组件沿用这些颜色和共享光影。
+通用颜色由 [主题色板](../../frontend/src/app/theme-colors.ts) 维护；Ant Design 组件变量见 [应用主题](../../frontend/src/app/theme.ts)，局部组件沿用这些颜色和共享光影。
 
 | 范围 | 规则 |
 | --- | --- |

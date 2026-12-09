@@ -4,8 +4,6 @@
 
 ## 触发机制
 
-已留存的生产验收记录显示 `cms-rendering-deploy.timer` 在 2026-11-17 15:00（北京时间）已启用并按时触发，部署服务退出结果为 `success`。当前运行状态以现场查询为准。
-
 ```text
 cms-rendering-deploy.timer（每小时整点，OnCalendar=hourly）
   -> cms-rendering-deploy.service（systemd oneshot）
@@ -111,7 +109,7 @@ PostgreSQL 运行时，导出和压缩命令必须成功，备份须通过 gzip 
 
 备份失败仍遵循原有 `AUTO_ROLLBACK` 配置：关闭时直接结束；开启时恢复成功提交，继续使用运行中的应用与前端目录。备份目录与默认保留数量见上面的配置说明。
 
-本地验证入口为 `scripts/env/test-auto-deploy-backup.py`，使用 Python 3 运行。测试在 `temp/` 内创建隔离 Git 仓库，用外部工具替身执行真实部署主流程，覆盖导出、压缩、空内容、损坏文件、权限失败、正常备份与代码回滚，检查目标发布阻断、成功状态保护和子进程回收；不连接数据库或网络。数据库备份与回退演练的生产验收按 [部署收尾清单](deploy-readiness.md)记录。
+本地验证入口为 `scripts/env/test-auto-deploy-backup.py`，使用 Python 3 运行。测试在 `temp/` 内创建隔离 Git 仓库，用外部工具替身执行真实部署主流程，覆盖导出、压缩、空内容、损坏文件、权限失败、正常备份与代码回滚，检查目标发布阻断、成功状态保护和子进程回收；不连接数据库或网络。在目标环境核对数据库备份和应用回退。
 
 ## 失败处理
 
@@ -169,10 +167,8 @@ sudo bash deploy/setup.sh --user rendering-deploy
 - 手动流程（`docs/operations/deployment.md`）仍是基线 SOP：排查故障、首次部署、执行特殊操作（如更换对象存储、恢复数据库）时使用手动流程，并先 `sudo systemctl stop cms-rendering-deploy.timer` 暂停自动部署。
 - migration 相关安全规则不变：生产 migration 前自动备份 PostgreSQL，恢复与回滚决策见 `docs/operations/restore.md`。
 
-## 完整收尾与构建代理
+## 启用检查与构建代理
 
-启用前逐项完成 [部署收尾清单](deploy-readiness.md)。自动部署只维护已初始化且运行中的 PostgreSQL，无法确认状态时在应用拉取、构建与 migration 前中止；首次初始化走人工部署。
+启用前确认代理可用、数据库备份已验证、应用可健康启动、回退产物可用。自动部署只维护已初始化且运行中的 PostgreSQL，无法确认状态时在应用拉取、构建与 migration 前中止；首次初始化走人工部署。
 
 正常发布与源码回退共用 deploy/build-images.sh，代理配置见 deploy/auto-deploy.env.example。BUILD_PROXY_COMPOSE_FILE 应放在仓库外，回退时仍然可读。构建按提交生成 commit-完整提交号标签，成功状态保存 LAST_IMAGE_TAG，PRUNE_IMAGES 默认 false。
-
-每次受控发布按[部署收尾清单](deploy-readiness.md)记录生产验收结果。

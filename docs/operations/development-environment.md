@@ -2,10 +2,10 @@
 
 ## 当前项目环境
 
-当前项目明确运行在 WSL2 Ubuntu 24.04 环境中，仓库路径为：
+本项目在 WSL2 Ubuntu 24.04 中开发。以下命令以仓库克隆到个人工作目录为例。
 
 ```text
-/home/ubuntu/workspace/rendering-cms-platform
+~/workspace/rendering-cms-platform
 ```
 
 开发、前端启动、依赖服务、测试与数据库操作均在 WSL2 Ubuntu 24.04 终端执行。
@@ -15,7 +15,7 @@
 在仓库根目录检查当前工具。
 
 ```bash
-cd /home/ubuntu/workspace/rendering-cms-platform
+cd ~/workspace/rendering-cms-platform
 bash scripts/env/check-env.sh
 ```
 
@@ -138,7 +138,7 @@ migrate -version
 python3 scripts/env/init-dev-env.py
 ```
 
-`.env` 属于本地文件。填写本地数据库、MinIO、JWT 和开发管理员变量，确保 `DATABASE_URL` 与本地 PostgreSQL 一致。CLI 需要读取该文件时，先确认它是合法的 Bash 赋值文件，带空格的值须加引号。测试用的私有参数留在文件中。
+`.env` 属于本地文件。填写本地数据库、MinIO、JWT 和开发管理员变量，确保 `DATABASE_URL` 与本地 PostgreSQL 一致。CLI 需要读取该文件时，先确认它是合法的 Bash 赋值文件，带空格的值须加引号。测试用的私有参数留在文件中。各变量用途见 [配置说明](../configuration.md)。
 
 本地后端在 `APP_ENV=development` 时创建或更新由 `DEV_ADMIN_EMAIL`、`DEV_ADMIN_NAME`、`DEV_ADMIN_PASSWORD` 指定的管理员。后端直接在 WSL 运行时，模板启用 `LOGIN_MFA_ENABLED` 与 `LOGIN_MFA_DEV_LOG`，可从后端日志取得验证码。默认开发 Compose 未向后端传入 `LOGIN_MFA_*` 或 `SMTP_*`，需要在 WSL 直启后端或使用本地 Compose 覆盖文件配置两步验证。生产启动规则见 [认证 API](../apis/auth.md)。
 
@@ -329,4 +329,4 @@ bash scripts/env/stop-dev-services.sh
 
 ## 部署脚本隔离验证
 
-迁移部署脚本的针对性测试入口见 [部署收尾](deploy-readiness.md#本地检查与环境证据)。测试在 temp 内运行 Git 和外部工具替身，不启动数据库或容器。修改部署脚本不要求在本地重复前后端全量构建，完整应用验证交由 GitHub CI。
+部署脚本的隔离测试位于 [scripts/env](../../scripts/env/)。脚本使用临时 Git 仓库和命令替身验证备份、回滚保护、日志及部署配置。完整验证入口见 [GitHub CI](../../.github/workflows/verify.yml)。

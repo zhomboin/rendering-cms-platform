@@ -13,7 +13,7 @@ CMS 管理文章的草稿、发布状态和修订，Rendering 负责公开页面
 
 ## 配置与索引刷新
 
-在 Rendering 的 Web 环境配置中，将服务端 `CMS_API_BASE` 设置为 `https://cms.zhomboin.com/api/v1`，确保构建和运行时读取同一地址。客户端上报另用构建期的 `NEXT_PUBLIC_CMS_API_BASE`，见 [统计对接](rendering-blog-analytics-integration.md)。Rendering 对 CMS 文章读取设置 60 秒缓存刷新周期，另外使用可配置的超时及列表、详情响应大小上限。
+在 Rendering 的 Web 环境配置中，将服务端 `CMS_API_BASE` 设置为 `https://cms.example.com/api/v1`，确保构建和运行时读取同一地址。客户端上报另用构建期的 `NEXT_PUBLIC_CMS_API_BASE`，见 [统计对接](rendering-blog-analytics-integration.md)。Rendering 对 CMS 文章读取设置 60 秒缓存刷新周期，另外使用可配置的超时及列表、详情响应大小上限。
 
 Rendering 使用构建期 Pagefind。其运维文档记录 CMS 内容变更可触发重建，即使 Rendering 的 Git 提交未变化。触发器、认证、日志与重试以实际环境配置为准。普通 Git 定时任务在没有新提交时会退出。需要人工重建时，从 Rendering 运维入口执行经批准的强制部署。正在运行的应用通过健康检查后才会切换已暂存的搜索索引。[Rendering 部署与索引操作](https://github.com/zhomboin/Rendering/blob/main/docs/linux-systemd-deployment.zh-CN.md#cms-内容更新与重建)
 
@@ -22,4 +22,4 @@ Rendering 使用构建期 Pagefind。其运维文档记录 CMS 内容变更可�
 1. 在 CMS 验证发布与下架、公开列表与详情、缓存响应和规范短链。
 2. 到 Rendering 核对首页、详情、RSS、站点地图与 canonical。样本包括空摘要、空标签、CMS 专属文章及有本地 MDX 副本的文章。
 3. 核对发布联动的日志、应用健康和 Pagefind 切换结果。用标题检索文章并打开正文。下架后再核对列表、详情和索引。
-4. 有正文显示异常时按 [Markdown 规则](../guides/markdown.md)区分 CMS 预览、博客生成和索引结果。Rendering 消费问题在 Rendering 仓库处理。当前环境验收以 [V07 与 V11](../plans/current-tasks.md#待环境验收)为入口。
+4. 有正文显示异常时按 [Markdown 规则](../guides/markdown.md)区分 CMS 预览、博客生成和索引结果。Rendering 消费问题在 Rendering 仓库处理。

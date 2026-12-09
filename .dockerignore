@@ -28,3 +28,9 @@ data/minio
 **/*.local.md
 .worktrees
 reports
+
+# 本地 AI 指令、技能与维护资料
+ai-docs
+.agents
+**/AGENTS.md
+**/AGENTS.override.md
